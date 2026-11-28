@@ -133,7 +133,14 @@ namespace PCGExGetCachedData
 					if (!Stored.Data) { continue; }
 
 					FPCGTaggedData& Read = Context->Reads.TaggedData.Emplace_GetRef(MoveTemp(Stored));
-					if (bMustDuplicate) { Read.Data = Cast<UPCGData>(StaticDuplicateObject(Read.Data.Get(), GetTransientPackage())); }
+					if (bMustDuplicate)
+					{
+						const UPCGData* Original = Read.Data.Get();
+						UPCGData* Duplicate = Cast<UPCGData>(StaticDuplicateObject(Original, GetTransientPackage()));
+						// Without the full data CRC a copy carries its original's CRC; as new data it would never read as unchanged.
+						if (Duplicate && !Settings->bComputeFullDataCrc) { Duplicate->Crc = Original->GetOrComputeCrc(/*bFullDataCrc=*/false); }
+						Read.Data = Duplicate;
+					}
 					if (Settings->bTagWithCacheID) { Read.Tags.Add(CacheTag); }
 
 					DataCount++;
@@ -290,6 +297,11 @@ void FPCGExGetCachedDataContext::AddExtraStructReferencedObjects(FReferenceColle
 #pragma endregion
 
 #pragma region FPCGExGetCachedDataElement
+
+bool FPCGExGetCachedDataElement::ShouldComputeFullOutputDataCrc(FPCGContext* Context) const
+{
+	return Context->GetInputSettings<UPCGExGetCachedDataSettings>()->bComputeFullDataCrc;
+}
 
 bool FPCGExGetCachedDataElement::Boot(FPCGExContext* InContext) const
 {

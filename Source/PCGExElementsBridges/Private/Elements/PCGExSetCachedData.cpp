@@ -9,6 +9,11 @@
 #include "GameFramework/Actor.h"
 
 #include "PCGExCoreSettingsCache.h"
+#include "PCGExVersion.h"
+
+#if PCGEX_ENGINE_VERSION >= 508
+#include "Graph/PCGSourceDataContainer.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "PCGExSetCachedData"
 #define PCGEX_NAMESPACE SetCachedData
@@ -21,17 +26,34 @@ namespace PCGExSetCachedData
 		return InputLabel == PCGPinConstants::DefaultInputLabel ? PCGPinConstants::DefaultOutputLabel : InputLabel;
 	}
 
-	// Data on In and on the custom input pins, in input order. Gathered in one pass: GetInputsByPin filters the whole
-	// collection and copies tag sets on every call.
-	void GatherInputs(const FPCGExContext* InContext, const UPCGExSetCachedDataSettings* InSettings, TArray<const FPCGTaggedData*>& OutInputs)
+	// Data on In and on the custom input pins, in input order. OutCrcs, when given, gets the executor CRC of each, or stays
+	// empty when any is missing. One pass: GetInputsByPin filters the whole collection and copies tag sets on every call.
+	void GatherInputs(const FPCGExContext* InContext, const UPCGExSetCachedDataSettings* InSettings, TArray<const FPCGTaggedData*>& OutInputs, TArray<FPCGCrc>* OutCrcs = nullptr)
 	{
 		TSet<FName> InputLabels = {PCGPinConstants::DefaultInputLabel};
 		for (const FPCGPinProperties& Pin : InSettings->GetSanitizedCustomInputPins()) { InputLabels.Add(Pin.Label); }
 
-		OutInputs.Reserve(InContext->InputData.TaggedData.Num());
-		for (const FPCGTaggedData& Input : InContext->InputData.TaggedData)
+		const TArray<FPCGTaggedData>& TaggedData = InContext->InputData.TaggedData;
+		const TArray<FPCGCrc>& DataCrcs = InContext->InputData.DataCrcs;
+
+		// Index-aligned with TaggedData whenever the executor filled it.
+		bool bWithCrcs = OutCrcs && DataCrcs.Num() == TaggedData.Num();
+
+		OutInputs.Reserve(TaggedData.Num());
+		for (int32 i = 0; i < TaggedData.Num(); i++)
 		{
-			if (Input.Data && InputLabels.Contains(Input.Pin)) { OutInputs.Add(&Input); }
+			const FPCGTaggedData& Input = TaggedData[i];
+			if (!Input.Data || !InputLabels.Contains(Input.Pin)) { continue; }
+
+			OutInputs.Add(&Input);
+			if (!bWithCrcs) { continue; }
+
+			if (DataCrcs[i].IsValid()) { OutCrcs->Add(DataCrcs[i]); }
+			else
+			{
+				bWithCrcs = false;
+				OutCrcs->Reset();
+			}
 		}
 	}
 }
@@ -274,8 +296,17 @@ bool FPCGExSetCachedDataElement::AdvanceWork(FPCGExContext* InContext, const UPC
 		return Context->CancelExecution(TEXT("Unresolvable write mode."));
 	}
 
+	// Executor CRCs follow content wherever they exist (5.8 hands none while the graph cache is off, so GatherInputs finds
+	// none). An append always adds, so it never matches.
+	bool bMatchUnchanged = !bAppend;
+#if PCGEX_ENGINE_VERSION >= 508
+	// Data overrides edit data in place and leave its CRC alone; the engine folds their generation into its cache keys instead.
+	if (const FPCGSourceDataContainer* Overrides = Context->GetSourceDataContainer(); Overrides && !Overrides->IsEmpty()) { bMatchUnchanged = false; }
+#endif
+
 	TArray<const FPCGTaggedData*> Inputs;
-	PCGExSetCachedData::GatherInputs(Context, Settings, Inputs);
+	TArray<FPCGCrc> SourceCrcs;
+	PCGExSetCachedData::GatherInputs(Context, Settings, Inputs, bMatchUnchanged ? &SourceCrcs : nullptr);
 
 	for (AActor* Host : Hosts)
 	{
@@ -283,6 +314,13 @@ bool FPCGExSetCachedDataElement::AdvanceWork(FPCGExContext* InContext, const UPC
 		const bool bTransient = UPCGExDataCacheComponent::IsTransientHost(Host);
 		UPCGExDataCacheComponent* Cache = UPCGExDataCacheComponent::FindOrCreate(Host, bTransient);
 		if (!Cache) { continue; }
+
+		// Already a complete copy of these very inputs: rewriting would only churn objects, dirty the host and notify.
+		if (Cache->IsCurrent(Context->CacheID, bTransient, SourceCrcs, Writer))
+		{
+			PCGE_LOG(Verbose, LogOnly, FText::Format(LOCTEXT("Unchanged", "'{0}' on '{1}' already holds these inputs; left untouched."), FText::FromName(Context->CacheID), FText::FromString(Host->GetName())));
+			continue;
+		}
 
 		// Each target adopts its own private copies: a data object has exactly one outer.
 		TArray<FPCGTaggedData> Duplicates;
@@ -302,7 +340,7 @@ bool FPCGExSetCachedDataElement::AdvanceWork(FPCGExContext* InContext, const UPC
 			Copy.Pin = Input->Pin;
 		}
 
-		Cache->Write(Context->CacheID, bAppend, MoveTemp(Duplicates), Writer, bTransient, Settings->bNotifyChange);
+		Cache->Write(Context->CacheID, bAppend, MoveTemp(Duplicates), Writer, bTransient, Settings->bNotifyChange, SourceCrcs);
 	}
 
 	// Pass-through, so the node can sit inline.
