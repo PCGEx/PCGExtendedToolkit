@@ -9,6 +9,7 @@
 #include "PCGExCoreMacros.h"
 #include "PCGExLog.h"
 #include "PCGExSubSystem.h"
+#include "PCGExVersion.h"
 #include "PCGGraphExecutionStateInterface.h"
 #include "PCGManagedResource.h"
 #include "PCGNode.h"
@@ -29,6 +30,7 @@
 #include "Data/PCGExProxyData.h"
 #include "Engine/AssetManager.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/World.h"
 #include "Factories/PCGExFactoryData.h"
 #include "Factories/PCGExInstancedFactory.h"
 #include "GameFramework/Actor.h"
@@ -114,6 +116,21 @@ void FPCGExContext::StageOutput(UPCGData* InData, const FName& InPin, const PCGE
 		if (bWantsDataStealing) { InData->Crc = FPCGCrc(); }
 		AddMutableOutput(InData);
 	}
+}
+
+bool FPCGExContext::IsGraphCacheEnabled()
+{
+#if PCGEX_ENGINE_VERSION >= 508
+	return IsCacheEnabled();
+#else
+	// No exported query before 5.8: mirror FPCGGraphCache::IsEnabled, which picks the CVar by the executor's world type.
+	static const IConsoleVariable* CVarEditorCache = IConsoleManager::Get().FindConsoleVariable(TEXT("pcg.Cache.Editor.Enabled"));
+	static const IConsoleVariable* CVarRuntimeCache = IConsoleManager::Get().FindConsoleVariable(TEXT("pcg.Cache.Runtime.Enabled"));
+
+	const UWorld* World = GetWorld();
+	const IConsoleVariable* CVarCache = (World && World->IsGameWorld()) ? CVarRuntimeCache : CVarEditorCache;
+	return !CVarCache || CVarCache->GetBool();
+#endif
 }
 
 void FPCGExContext::AddMutableOutput(const UPCGData* InData)

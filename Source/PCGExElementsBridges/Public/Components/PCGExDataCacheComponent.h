@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "PCGCrc.h"
 #include "PCGData.h"
 #include "Components/ActorComponent.h"
 #include "Engine/EngineTypes.h" // ETeleportType
@@ -18,7 +19,7 @@
 UENUM()
 enum class EPCGExDataCacheWriteMode : uint8
 {
-	Replace  = 0 UMETA(DisplayName = "Replace", Tooltip = "Replace whatever is stored under the cache ID with the input data. With no cacheable input, the entry is left untouched."),
+	Replace  = 0 UMETA(DisplayName = "Replace", Tooltip = "Replace whatever is stored under the cache ID with the input data. With no cacheable input, or inputs unchanged since the last write, the entry is left untouched."),
 	Append   = 1 UMETA(DisplayName = "Append", Tooltip = "Append the input data to whatever is already stored under the cache ID."),
 	Clear    = 2 UMETA(DisplayName = "Clear", Tooltip = "Remove the entry stored under the cache ID."),
 	ClearAll = 3 UMETA(DisplayName = "Clear All", Tooltip = "Remove every entry on the target cache. Cache ID is ignored."),
@@ -83,6 +84,9 @@ struct PCGEXELEMENTSBRIDGES_API FPCGExDataCacheEntry
 	/** Preview map only: a preview-mode Clear of a persisted ID hides that ID without touching persisted data. */
 	UPROPERTY(Transient, VisibleAnywhere, Category = "Data Cache")
 	bool bTombstone = false;
+
+	/** Executor CRCs of the inputs a complete Replace stored, one per data; empty when unknown. Never saved: per-session ids. */
+	TArray<FPCGCrc> SourceCrcs;
 };
 
 /**
@@ -176,13 +180,20 @@ public:
 	static bool GetCachedDataFromActor(const AActor* Actor, const FName CacheID, FPCGDataCollection& OutData);
 
 	/**
+	 * True when a Replace of InId by InWriter, from inputs with these executor CRCs, would store what the entry already
+	 * holds: a complete copy of the same inputs, in the map bPreview targets. Never for empty InSourceCrcs. Any thread.
+	 */
+	bool IsCurrent(const FName InId, const bool bPreview, const TConstArrayView<FPCGCrc> InSourceCrcs, const UObject* InWriter) const;
+
+	/**
 	 * Stores InData under InId (replacing or appending). Game thread only. Every data object must be a private
 	 * duplicate outered to the transient package: it is flattened and re-outered to this component (data that is
 	 * not self-contained is refused, see class comment). When nothing is adoptable the entry is left untouched.
 	 * bPreview confines the write to the shadow map; a persistent write evicts the shadow of the same ID.
+	 * InSourceCrcs, one per InData entry, are kept for IsCurrent when a Replace adopts every entry.
 	 * bNotify: see NotifyChanged.
 	 */
-	void Write(const FName InId, const bool bAppend, TArray<FPCGTaggedData>&& InData, UObject* InWriter, const bool bPreview, const bool bNotify);
+	void Write(const FName InId, const bool bAppend, TArray<FPCGTaggedData>&& InData, UObject* InWriter, const bool bPreview, const bool bNotify, const TConstArrayView<FPCGCrc> InSourceCrcs = {});
 
 	/** Drops the entry under InId; a preview Clear only tombstones it. Game thread only. Notifies only on change. */
 	void Clear(const FName InId, UObject* InWriter, const bool bPreview, const bool bNotify);
