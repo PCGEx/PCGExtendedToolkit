@@ -107,6 +107,11 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Output")
 	bool bOutputStatus = true;
 
+	/** Hash every point of the outputs so cached nodes downstream survive a rewrite of identical data, and read-back
+	 *  loops (Get, process, Set) can settle. Costs a pass over every point each time the entry is rewritten. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Performance, meta = (PCG_NotOverridable, DisplayName = "Compute Full Data CRC"))
+	bool bComputeFullDataCrc = false;
+
 	/** Suppress the warning when a target holds some of the partition keys but not all of them. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Warnings and Errors")
 	bool bQuietMissingPartitionWarning = false;
@@ -173,8 +178,8 @@ protected:
 	/** The cache changes with no dependency-CRC change; a cached result would be stale. */
 	virtual bool IsCacheable(const UPCGSettings* InSettings) const override { return false; }
 
-	/** Every Set stores fresh objects; a content CRC keeps downstream cached when the data is actually unchanged. */
-	virtual bool ShouldComputeFullOutputDataCrc(FPCGContext* Context) const override { return true; }
+	/** Only with Compute Full Data CRC: a rewritten entry holds fresh objects, which only a content CRC tells from changed ones. */
+	virtual bool ShouldComputeFullOutputDataCrc(FPCGContext* Context) const override;
 
 	virtual bool Boot(FPCGExContext* InContext) const override;
 	virtual bool AdvanceWork(FPCGExContext* InContext, const UPCGExSettings* InSettings) const override;

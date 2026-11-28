@@ -171,7 +171,7 @@ protected:
 	virtual bool IsCacheable(const UPCGSettings* InSettings) const override { return false; }
 
 	/** Always fresh objects; a content CRC keeps downstream cached when the same actors come out. */
-	virtual bool ShouldComputeFullOutputDataCrc(FPCGContext* Context) const override { return true; }
+	virtual bool ShouldComputeFullOutputDataCrc(FPCGContext* Context) const override { return static_cast<FPCGExContext*>(Context)->IsGraphCacheEnabled(); }
 
 	virtual bool Boot(FPCGExContext* InContext) const override;
 	virtual bool AdvanceWork(FPCGExContext* InContext, const UPCGExSettings* InSettings) const override;

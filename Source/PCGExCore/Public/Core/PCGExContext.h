@@ -157,6 +157,9 @@ public:
 	void StageOutput(UPCGData* InData, const FName& InPin, const PCGExData::EStaging Staging = PCGExData::EStaging::None, const TSet<FString>& InTags = {});
 	void StageOutput(UPCGData* InData, const FName& InPin, const PCGExData::EStaging Staging, TSet<FString>&& InTags);
 
+	/** Whether the graph cache serves this execution. Data CRCs feed nothing else: without it a full one is wasted. Any thread. */
+	bool IsGraphCacheEnabled();
+
 #pragma endregion
 
 	UWorld* GetWorld() const;
