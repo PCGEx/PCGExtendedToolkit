@@ -187,7 +187,7 @@ public:
 	/** Reads external data (landscapes): a full CRC lets unchanged results stop change propagation. */
 	virtual bool ShouldComputeFullOutputDataCrc(FPCGContext* Context) const override
 	{
-		return static_cast<FPCGExContext*>(Context)->IsGraphCacheEnabled();
+		return true;
 	}
 
 protected:

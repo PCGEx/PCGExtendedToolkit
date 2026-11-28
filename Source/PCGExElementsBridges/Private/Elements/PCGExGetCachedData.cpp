@@ -97,9 +97,6 @@ namespace PCGExGetCachedData
 			return;
 		}
 
-		// Without the full data CRC a copy carries its original's CRC; as new data it would never read as unchanged.
-		const bool bCarryCrc = !Settings->bComputeFullDataCrc && Context->IsGraphCacheEnabled();
-
 #if WITH_EDITOR
 		// Engine mirror (FPCGDataFromActorElement::ProcessActor): data owned by an actor outside the source's persistent
 		// level is duplicated to the transient package, so the graph cache never pins that level's objects.
@@ -126,7 +123,7 @@ namespace PCGExGetCachedData
 #endif
 
 			// Moves one entry's data into Reads; returns how many data objects it held.
-			auto Ingest = [Context, Settings, bMustDuplicate, bCarryCrc](const FName InKey, TArray<FPCGTaggedData>& InData)
+			auto Ingest = [Context, Settings, bMustDuplicate](const FName InKey, TArray<FPCGTaggedData>& InData)
 			{
 				const FString CacheTag = Settings->bTagWithCacheID ? PCGExDataCache::MakeCacheIDTag(InKey) : FString();
 
@@ -140,7 +137,8 @@ namespace PCGExGetCachedData
 					{
 						const UPCGData* Original = Read.Data.Get();
 						UPCGData* Duplicate = Cast<UPCGData>(StaticDuplicateObject(Original, GetTransientPackage()));
-						if (Duplicate && bCarryCrc) { Duplicate->Crc = Original->GetOrComputeCrc(/*bFullDataCrc=*/false); }
+						// Without the full data CRC a copy carries its original's CRC; as new data it would never read as unchanged.
+						if (Duplicate && !Settings->bComputeFullDataCrc) { Duplicate->Crc = Original->GetOrComputeCrc(/*bFullDataCrc=*/false); }
 						Read.Data = Duplicate;
 					}
 					if (Settings->bTagWithCacheID) { Read.Tags.Add(CacheTag); }
@@ -302,8 +300,7 @@ void FPCGExGetCachedDataContext::AddExtraStructReferencedObjects(FReferenceColle
 
 bool FPCGExGetCachedDataElement::ShouldComputeFullOutputDataCrc(FPCGContext* Context) const
 {
-	FPCGExContext* PCGExContext = static_cast<FPCGExContext*>(Context);
-	return PCGExContext->GetInputSettings<UPCGExGetCachedDataSettings>()->bComputeFullDataCrc && PCGExContext->IsGraphCacheEnabled();
+	return Context->GetInputSettings<UPCGExGetCachedDataSettings>()->bComputeFullDataCrc;
 }
 
 bool FPCGExGetCachedDataElement::Boot(FPCGExContext* InContext) const

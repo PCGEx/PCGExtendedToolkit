@@ -9,6 +9,11 @@
 #include "GameFramework/Actor.h"
 
 #include "PCGExCoreSettingsCache.h"
+#include "PCGExVersion.h"
+
+#if PCGEX_ENGINE_VERSION >= 508
+#include "Graph/PCGSourceDataContainer.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "PCGExSetCachedData"
 #define PCGEX_NAMESPACE SetCachedData
@@ -295,11 +300,17 @@ bool FPCGExSetCachedDataElement::AdvanceWork(FPCGExContext* InContext, const UPC
 		return Context->CancelExecution(TEXT("Unresolvable write mode."));
 	}
 
-	// Executor CRCs only follow content while the graph cache is on: off, 5.8 computes none and an in-place edit keeps its
-	// identity CRC. An append always adds, so it never matches.
+	// Executor CRCs follow content wherever they exist (5.8 hands none while the graph cache is off, so GatherInputs finds
+	// none). An append always adds, so it never matches.
+	bool bMatchUnchanged = !bAppend;
+#if PCGEX_ENGINE_VERSION >= 508
+	// Data overrides edit data in place and leave its CRC alone; the engine folds their generation into its cache keys instead.
+	if (const FPCGSourceDataContainer* Overrides = Context->GetSourceDataContainer(); Overrides && !Overrides->IsEmpty()) { bMatchUnchanged = false; }
+#endif
+
 	TArray<const FPCGTaggedData*> Inputs;
 	TArray<FPCGCrc> SourceCrcs;
-	PCGExSetCachedData::GatherInputs(Context, Settings, Inputs, (!bAppend && Context->IsGraphCacheEnabled()) ? &SourceCrcs : nullptr);
+	PCGExSetCachedData::GatherInputs(Context, Settings, Inputs, bMatchUnchanged ? &SourceCrcs : nullptr);
 
 	for (AActor* Host : Hosts)
 	{
