@@ -108,7 +108,8 @@ public:
 	bool bOutputStatus = true;
 
 	/** Hash every point of the outputs so cached nodes downstream survive a rewrite of identical data, and read-back
-	 *  loops (Get, process, Set) can settle. Costs a pass over every point each time the entry is rewritten. */
+	 *  loops (Get, process, Set) can settle. Costs a pass over every point at each rewrite, and at every read in the
+	 *  editor from hosts outside the persistent level. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Performance, meta = (PCG_NotOverridable, DisplayName = "Compute Full Data CRC"))
 	bool bComputeFullDataCrc = false;
 

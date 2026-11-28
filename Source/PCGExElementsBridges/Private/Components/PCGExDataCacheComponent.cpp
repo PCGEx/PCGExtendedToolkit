@@ -228,7 +228,7 @@ bool UPCGExDataCacheComponent::IsCurrent(const FName InId, const bool bPreview, 
 	const FPCGExDataCacheEntry* Entry = (bPreview ? PreviewEntries : Entries).Find(InId);
 	if (!Entry || Entry->bTombstone || Entry->Writer != WriterPath) { return false; }
 
-	// Not FPCGCrc::operator==, which ensures on an invalid operand in the editor.
+	// Not FPCGCrc::operator==: on 5.7 it ensures on an invalid operand in the editor.
 	return Algo::Compare(Entry->SourceCrcs, InSourceCrcs, [](const FPCGCrc& A, const FPCGCrc& B) { return A.IsValid() && B.IsValid() && A.GetValue() == B.GetValue(); });
 }
 
