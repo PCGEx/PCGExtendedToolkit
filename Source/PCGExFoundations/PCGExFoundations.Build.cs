@@ -21,7 +21,7 @@ public class PCGExFoundations : ModuleRules
 			SharedPCHHeaderFile = "Public/PCGExFoundationsPCH.h";
 		}
 
-		bUseUnity = true;
+		bUseUnity = false; // PCGEx Minify: sources ship as merged translation units
 		MinSourceFilesForUnityBuildOverride = 4;
 		PrecompileForTargets = PrecompileTargetsType.Any;
 		IWYUSupport = IWYUSupport.Full;

@@ -12,7 +12,7 @@ public class PCGExFilters : ModuleRules
 		bool bNoPCH = System.Environment.GetEnvironmentVariable("PCGEX_NO_PCH") == "1" || File.Exists(Path.Combine(ModuleDirectory, "..", "..", "Config", ".noPCH")); 
 		PCHUsage = bNoPCH ? PCHUsageMode.NoPCHs : PCHUsageMode.UseExplicitOrSharedPCHs;
 		
-		bUseUnity = true;
+		bUseUnity = false; // PCGEx Minify: sources ship as merged translation units
 		MinSourceFilesForUnityBuildOverride = 4;
 		PrecompileForTargets = PrecompileTargetsType.Any;
 		IWYUSupport = IWYUSupport.Full;
