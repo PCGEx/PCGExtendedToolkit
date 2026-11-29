@@ -30,7 +30,7 @@ public class PCGExCore : ModuleRules
 			SharedPCHHeaderFile = "Public/PCGExCorePCH.h";
 		}
 
-		bUseUnity = true;
+		bUseUnity = false; // PCGEx Minify: sources ship as merged translation units
 		MinSourceFilesForUnityBuildOverride = 4;
 		PrecompileForTargets = PrecompileTargetsType.Any;
 		
