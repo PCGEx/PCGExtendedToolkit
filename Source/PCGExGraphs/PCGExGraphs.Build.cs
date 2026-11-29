@@ -20,7 +20,7 @@ public class PCGExGraphs : ModuleRules
 			PrivatePCHHeaderFile = "Public/PCGExGraphsPCH.h";
 			SharedPCHHeaderFile = "Public/PCGExGraphsPCH.h";
 		}
-		bUseUnity = true;
+		bUseUnity = false; // PCGEx Minify: sources ship as merged translation units
 		MinSourceFilesForUnityBuildOverride = 4;
 		PrecompileForTargets = PrecompileTargetsType.Any;
 

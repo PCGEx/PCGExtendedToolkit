@@ -1,3 +1,9 @@
+<!-- minified-branch-notice -->
+> [!IMPORTANT]
+> **This is a minified branch, generated from [`5.8`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.8) at [`d0a6570`](https://github.com/PCGEx/PCGExtendedToolkit/commit/d0a6570988d86b0682492d6a1e90863c9c18322c).** Same code, with each runtime module compiled as one file, which cuts build time and the size of the compiled plugin.
+>
+> Do not commit here: every generation overwrites this branch. Read, patch and open pull requests against `5.8`. Details: [Minified Source](https://pcgex.gitbook.io/pcgex/getting-started/installation/minified-source).
+
 <p align="center">
 <img src="https://img.shields.io/badge/UE-5.8%20·%205.7-darkgreen" alt="Supports 5.8 5.7 and earlier versions down to 5.3" />
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
