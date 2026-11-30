@@ -19,6 +19,7 @@
  * Set Cached Data.
  * Stores the input data on the target actor's PCGEx Data Cache component under a cache ID, so a later
  * generation can read it back with Get Cached Data. Inputs pass through to same-labelled outputs.
+ * With the graph cache on, a Replace from the very inputs of the entry's last write leaves it untouched.
  * In Clear / Clear All modes the node has no data pins and exposes a dependency-only output: it is ordered
  * through its (required) execution dependency, or through the Target Actor pin when Target is Input.
  * Game-thread only: adopting data into the component re-outers and flattens it.

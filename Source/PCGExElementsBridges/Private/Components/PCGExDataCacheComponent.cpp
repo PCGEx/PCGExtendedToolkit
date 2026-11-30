@@ -10,6 +10,7 @@
 #include "Metadata/PCGMetadata.h"
 
 #include "CoreGlobals.h" // GAllowActorScriptExecutionInEditor
+#include "Algo/Compare.h"
 #include "Components/SceneComponent.h"
 #include "GameFramework/Actor.h"
 #include "Misc/ScopeRWLock.h"
@@ -214,11 +215,32 @@ bool UPCGExDataCacheComponent::GetCachedDataFromActor(const AActor* Actor, const
 	return Cache && Cache->Read(CacheID, OutData.TaggedData);
 }
 
-void UPCGExDataCacheComponent::Write(const FName InId, const bool bAppend, TArray<FPCGTaggedData>&& InData, UObject* InWriter, const bool bPreview, const bool bNotify)
+bool UPCGExDataCacheComponent::IsCurrent(const FName InId, const bool bPreview, const TConstArrayView<FPCGCrc> InSourceCrcs, const UObject* InWriter) const
+{
+	if (InSourceCrcs.IsEmpty()) { return false; }
+
+	const FSoftObjectPath WriterPath(InWriter);
+	UE::TReadScopeLock ScopedReadLock(Lock);
+
+	// A persistent write evicts the preview shadow of the same ID, which is a change.
+	if (!bPreview && PreviewEntries.Contains(InId)) { return false; }
+
+	const FPCGExDataCacheEntry* Entry = (bPreview ? PreviewEntries : Entries).Find(InId);
+	if (!Entry || Entry->bTombstone || Entry->Writer != WriterPath) { return false; }
+
+	// Not FPCGCrc::operator==: on 5.7 it ensures on an invalid operand in the editor.
+	return Algo::Compare(Entry->SourceCrcs, InSourceCrcs, [](const FPCGCrc& A, const FPCGCrc& B) { return A.IsValid() && B.IsValid() && A.GetValue() == B.GetValue(); });
+}
+
+void UPCGExDataCacheComponent::Write(const FName InId, const bool bAppend, TArray<FPCGTaggedData>&& InData, UObject* InWriter, const bool bPreview, const bool bNotify, const TConstArrayView<FPCGCrc> InSourceCrcs)
 {
 	check(IsInGameThread());
 
 	PurgeIfRecycled();
+
+	// IsCurrent only matches a complete Replace: an append, or a refused entry, leaves what the entry holds unknown.
+	const int32 NumIn = InData.Num();
+	const bool bSourceKnown = !bAppend && InSourceCrcs.Num() == NumIn;
 
 	// Rename/Flatten happen outside the lock; the lock only brackets the map swap.
 	TArray<FPCGTaggedData> Adopted = AdoptData(MoveTemp(InData), bPreview);
@@ -234,6 +256,9 @@ void UPCGExDataCacheComponent::Write(const FName InId, const bool bAppend, TArra
 
 		FPCGExDataCacheEntry& Entry = (bPreview ? PreviewEntries : Entries).FindOrAdd(InId);
 		if (!bAppend || Entry.bTombstone) { Released.Add(MoveTemp(Entry)); Entry = FPCGExDataCacheEntry(); }
+
+		Entry.SourceCrcs.Reset();
+		if (bSourceKnown && Adopted.Num() == NumIn) { Entry.SourceCrcs.Append(InSourceCrcs.GetData(), InSourceCrcs.Num()); }
 
 		Entry.Data.TaggedData.Append(MoveTemp(Adopted));
 		Entry.Writer = FSoftObjectPath(InWriter);
