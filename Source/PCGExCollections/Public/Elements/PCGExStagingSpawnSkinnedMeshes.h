@@ -11,6 +11,7 @@
 #include "Core/PCGExPointFilter.h"
 #include "Core/PCGExPointsProcessor.h"
 #include "Details/PCGExInputShorthandsDetails.h"
+#include "Details/PCGExSmartCullingDetails.h"
 #include "Helpers/PCGExCollectionsHelpers.h"
 #include "InstanceDataPackers/PCGSkinnedMeshInstanceDataPackerBase.h"
 #include "MeshSelectors/PCGSkinnedMeshDescriptor.h"
@@ -36,7 +37,7 @@ namespace PCGExMT
  */
 UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Misc",
 	meta=(Keywords = "spawn skinned mesh instanced staged collection", PCGExNodeLibraryDoc="staging/staging-spawn-skinned-meshes"))
-class UPCGExStagingSpawnSkinnedMeshesSettings : public UPCGExPointsProcessorSettings
+class UPCGExStagingSpawnSkinnedMeshesSettings : public UPCGExPointsProcessorSettings, public IPCGExSmartCullingHost
 {
 	GENERATED_BODY()
 
@@ -47,6 +48,10 @@ public:
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
 	//~End UObject
+
+#if WITH_EDITOR
+	virtual void EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile) override;
+#endif
 
 	//~Begin UPCGSettings
 #if WITH_EDITOR
@@ -103,6 +108,11 @@ public:
 	/** Spawns every component with collision disabled, whatever its descriptor says. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
 	bool bForceDisableCollisions = false;
+
+	/** Computes each entry's start/end cull distances from the size of its staged bounds, after the descriptor is resolved
+	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
+	FPCGExSmartCullingDetails SmartCulling;
 
 	// --- Animation ---
 

@@ -4,6 +4,7 @@
 #include "MeshSelectors/PCGExMeshSelectorStaged.h"
 
 #include "Data/PCGPointData.h"
+#include "Elements/PCGStaticMeshSpawner.h"
 #include "Elements/PCGStaticMeshSpawnerContext.h"
 #include "Elements/Metadata/PCGMetadataElementCommon.h"
 #include "Helpers/PCGExCollectionsHelpers.h"
@@ -191,10 +192,35 @@ void UPCGExMeshSelectorStaged::Serialize(FArchive& Ar)
 	}
 }
 
+void UPCGExMeshSelectorStaged::PostLoad()
+{
+	Super::PostLoad();
+
+	// The profile may have been edited while this selector was not loaded.
+	if (SmartCulling.Profile)
+	{
+		SmartCulling.Profile->ConditionalPostLoad();
+		SmartCulling.SyncFromProfile();
+	}
+}
+
 #if WITH_EDITOR
+void UPCGExMeshSelectorStaged::EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile)
+{
+	// The owner is told its selector changed: the edit a details panel reports for any selector property.
+	UPCGSettings* Owner = GetTypedOuter<UPCGSettings>();
+	FProperty* SelectorProperty = Owner ? Owner->GetClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UPCGStaticMeshSpawnerSettings, MeshSelectorParameters)) : nullptr;
+	PCGExSmartCulling::EDITOR_Resync(SmartCulling, InProfile, Owner, SelectorProperty);
+}
+
 void UPCGExMeshSelectorStaged::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+
+	if (PropertyChangedEvent.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(UPCGExMeshSelectorStaged, SmartCulling))
+	{
+		SmartCulling.SyncFromProfile();
+	}
 
 	static const FName PopulateFromSchemaName = GET_MEMBER_NAME_CHECKED(FPCGExPackedFloatLayout, PopulateFromSchema);
 
@@ -407,6 +433,13 @@ bool UPCGExMeshSelectorStaged::SelectMeshInstances(FPCGStaticMeshSpawnerContext&
 			if (bApplyMaterialOverrides)
 			{
 				Entry->ApplyMaterials(MaterialPick, OutDescriptor);
+			}
+
+			// Per pick, before the swap and mirror splits copy the descriptor: every list of one entry culls alike.
+			if (Entry->bAllowSmartCulling)
+			{
+				// TODO: optional size scale from the largest scale among the pick's points (InTransforms over InstancesIndices).
+				SmartCulling.Apply(Entry->Staging.Bounds, 1.0, OutDescriptor.InstanceStartCullDistance, OutDescriptor.InstanceEndCullDistance);
 			}
 
 			// Swaps go before the mirrored split, so mirrored twins inherit them. Points of one pick may follow different

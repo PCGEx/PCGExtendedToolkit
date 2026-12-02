@@ -52,6 +52,13 @@ void UPCGExStagingSpawnSkinnedMeshesSettings::PostLoad()
 	{
 		InstanceDataPackerParameters->SetFlags(GetMaskedFlags(RF_PropagateToSubObjects) | RF_Transactional);
 	}
+
+	// The profile may have been edited while this node was not loaded.
+	if (SmartCulling.Profile)
+	{
+		SmartCulling.Profile->ConditionalPostLoad();
+		SmartCulling.SyncFromProfile();
+	}
 }
 
 #if WITH_EDITOR
@@ -62,7 +69,18 @@ void UPCGExStagingSpawnSkinnedMeshesSettings::PostEditChangeProperty(FPropertyCh
 		RefreshInstancePacker();
 	}
 
+	// Before Super caches the settings CRC.
+	if (PropertyChangedEvent.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(UPCGExStagingSpawnSkinnedMeshesSettings, SmartCulling))
+	{
+		SmartCulling.SyncFromProfile();
+	}
+
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+}
+
+void UPCGExStagingSpawnSkinnedMeshesSettings::EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile)
+{
+	PCGExSmartCulling::EDITOR_Resync(SmartCulling, InProfile, this, FindFProperty<FProperty>(GetClass(), GET_MEMBER_NAME_CHECKED(UPCGExStagingSpawnSkinnedMeshesSettings, SmartCulling)));
 }
 #endif
 
@@ -449,6 +467,12 @@ namespace PCGExStagingSpawnSkinnedMeshes
 			if (Settings->bForceDisableCollisions)
 			{
 				Descriptor.BodyInstance.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			}
+
+			if (Partition.Entry->bAllowSmartCulling)
+			{
+				// TODO: optional size scale from the largest scale among the partition's points (Transforms over InstancePointIndices).
+				Settings->SmartCulling.Apply(Partition.Entry->Staging.Bounds, 1.0, Descriptor.InstanceStartCullDistance, Descriptor.InstanceEndCullDistance);
 			}
 
 			if (!Descriptor.TransformProvider.IsNull())
