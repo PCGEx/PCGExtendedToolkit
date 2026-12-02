@@ -87,11 +87,11 @@ namespace PCGExActorBounds
 	PCGEXELEMENTSSPATIAL_API bool ResolveCull(FPCGExContext* InContext, FName InBoundsPin, bool bUnbounded, bool bMustOverlapSelf, FCull& OutCull);
 
 #if WITH_EDITOR
-	/** Static keys for the authored selection; skipped when the Bounds pin is wired, tracking is dynamic then. */
-	PCGEXELEMENTSSPATIAL_API void AddStaticTrackedKeys(const UPCGSettings* InOwner, const FPCGExActorSelectionDetails& InSelection, FName InBoundsPin, FPCGSelectionKeyToSettingsMap& OutKeysToSettings);
+	/** Static keys for the authored selection; skipped when the Bounds pin is wired, tracking is dynamic then. Culled by Must Overlap Self or bTrackOnlyWithinBounds. */
+	PCGEXELEMENTSSPATIAL_API void AddStaticTrackedKeys(const UPCGSettings* InOwner, const FPCGExActorSelectionDetails& InSelection, FName InBoundsPin, bool bTrackOnlyWithinBounds, FPCGSelectionKeyToSettingsMap& OutKeysToSettings);
 
-	/** Dynamic keys when the selection is overridden or a Bounds input exists. Stock semantics: an input box rides on the key, a self-only cull marks it culled. */
-	PCGEXELEMENTSSPATIAL_API void RegisterDynamicTracking(FPCGExContext* InContext, const FPCGExActorSelectionDetails& InSelection, const FCull& InCull, FName InSelectionProperty);
+	/** Dynamic keys when the selection is overridden or a Bounds input exists. An input box rides on the key; a self-only cull or bTrackOnlyWithinBounds marks it culled. */
+	PCGEXELEMENTSSPATIAL_API void RegisterDynamicTracking(FPCGExContext* InContext, const FPCGExActorSelectionDetails& InSelection, const FCull& InCull, bool bTrackOnlyWithinBounds, FName InSelectionProperty);
 #endif
 
 	/**
