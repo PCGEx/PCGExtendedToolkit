@@ -83,6 +83,11 @@ public:
 	 *  costs a bounds read. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_NotOverridable))
 	bool bOutputDiscarded = false;
+
+	/** Editor only. An actor edit refreshes just the partition cells its bounds overlap, not every cell. A cell that gathers
+	 *  actors beyond its own bounds then stays stale. Must Overlap Self implies it while the Bounds pin is unwired. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_NotOverridable))
+	bool bTrackOnlyWithinBounds = false;
 };
 
 /**

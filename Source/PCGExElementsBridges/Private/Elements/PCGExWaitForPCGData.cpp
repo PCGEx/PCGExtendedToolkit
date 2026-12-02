@@ -99,6 +99,7 @@ void PCGExWaitForPCGData::FGenerationConfig::InitFrom(const UPCGExWaitForPCGData
 	GenerateOnDemandAction = Settings->GenerateOnDemandAction;
 	GenerateAtRuntimeAction = Settings->GenerateAtRuntime;
 	bTrackSourceComponents = Settings->bTrackSourceComponents;
+	bTrackOnlyWithinBounds = Settings->bTrackOnlyWithinBounds;
 }
 
 void PCGExWaitForPCGData::FOutputConfig::InitFrom(const UPCGExWaitForPCGDataSettings* Settings)
@@ -676,7 +677,7 @@ namespace PCGExWaitForPCGData
 		{
 			if (Context->GenerationConfig.bTrackSourceComponents)
 			{
-				Context->EDITOR_TrackPCGComponentData(PCGComponent);
+				Context->EDITOR_TrackPCGComponentData(PCGComponent, Context->GenerationConfig.bTrackOnlyWithinBounds);
 			}
 			if (OnComponentFound)
 			{
