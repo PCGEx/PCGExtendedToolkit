@@ -201,12 +201,7 @@ public:
 	/** Drops every entry; a preview Clear All only tombstones them. Game thread only. Notifies only on change. */
 	void ClearAll(UObject* InWriter, const bool bPreview, const bool bNotify);
 
-	/**
-	 * Editor only, no-op otherwise. Broadcasts the standard object-changed pair so PCG components tracking the
-	 * owner actor dirty and refresh. InWriter's original PCG component (if any) is bracketed with the engine's
-	 * ignore-change-origin scope for the synchronous dispatch, so a writer never refreshes itself. Two writers
-	 * on one actor both notifying will refresh each other on every generation.
-	 */
+	/** PCGExPCGInterop::NotifyTrackedActorChanged with this component as the changed object: editor only, never refreshes InWriter. */
 	void NotifyChanged(UObject* InWriter) const;
 
 	/**
