@@ -30,9 +30,9 @@ void FPCGExMeshCollectionEditor::RegisterPushOptions(TArray<PCGExAssetCollection
 	PCGEX_DECL_PUSH_OPTION(
 		"AssetEditor.Push.Descriptors",
 		"Descriptors",
-		"Push descriptor source and ISM/SM descriptors from the active entry to other selected entries.",
+		"Push descriptor source, ISM/SM descriptors and Allow Smart Culling from the active entry to other selected entries.",
 		false,
-		FName("DescriptorSource"), FName("ISMDescriptor"), FName("SMExtras"))
+		FName("DescriptorSource"), FName("ISMDescriptor"), FName("SMExtras"), FName("bAllowSmartCulling"))
 }
 
 void FPCGExMeshCollectionEditor::BuildAssetHeaderToolbar(FToolBarBuilder& ToolbarBuilder)
