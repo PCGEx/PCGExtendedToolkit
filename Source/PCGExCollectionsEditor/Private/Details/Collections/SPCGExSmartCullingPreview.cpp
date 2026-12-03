@@ -106,7 +106,8 @@ int32 SPCGExSmartCullingPreview::OnPaint(
 	const TOptional<FPCGExSmartCullingSettings> Current = Settings.Get();
 	if (!Current.IsSet() || Current->ReferenceSize <= 0)
 	{
-		DrawLabel(LayerId, FVector2D(LocalSize.X * 0.5, LocalSize.Y * 0.5 - 6.0), TEXT("Multiple values"), LabelColor, 0.5);
+		const TCHAR* Message = Current.IsSet() ? TEXT("Reference Size must be above 0") : TEXT("Multiple values");
+		DrawLabel(LayerId, FVector2D(LocalSize.X * 0.5, LocalSize.Y * 0.5 - 6.0), Message, LabelColor, 0.5);
 		return LayerId + 1;
 	}
 
@@ -124,23 +125,26 @@ int32 SPCGExSmartCullingPreview::OnPaint(
 	}
 
 	const double CutSize = bNeverCull ? FMath::Clamp(Current->NeverCullAbove, 0.0, MaxSize) : MaxSize;
-	const bool bHasCurve = CutSize > 0;
 
 	TArray<double, TInlineAllocator<NumSamples + 1>> SampleSizes;
 	TArray<double, TInlineAllocator<NumSamples + 1>> SampleEnds;
 	TArray<double, TInlineAllocator<NumSamples + 1>> SampleStarts;
 	double MaxDistance = 1.0;
 
-	if (bHasCurve)
+	if (CutSize > 0)
 	{
 		for (int32 Index = 0; Index <= NumSamples; Index++)
 		{
 			// Size 0 has no distance: the first sample sits just past it.
 			const double SampleSize = FMath::Max(CutSize * Index / NumSamples, CutSize * 1e-4);
 
+			// A size without a distance (the mapping overflowed) ends the curve: plotting it would read as a distance of 0.
 			int32 Start = 0;
 			int32 End = 0;
-			Curve.ComputeForSize(SampleSize, Start, End);
+			if (!Curve.ComputeForSize(SampleSize, Start, End))
+			{
+				break;
+			}
 
 			SampleSizes.Add(SampleSize);
 			SampleEnds.Add(End);
@@ -148,6 +152,9 @@ int32 SPCGExSmartCullingPreview::OnPaint(
 			MaxDistance = FMath::Max(MaxDistance, static_cast<double>(End));
 		}
 	}
+
+	const bool bHasCurve = !SampleSizes.IsEmpty();
+	const double LastSize = bHasCurve ? SampleSizes.Last() : 0.0;
 
 	const double PlotDistance = MaxDistance * 1.08;
 	auto ToX = [&](const double InSize) { return Left + (InSize / MaxSize) * (Right - Left); };
@@ -231,16 +238,14 @@ int32 SPCGExSmartCullingPreview::OnPaint(
 	}
 
 	// --- Reference: its size under the axis, its distance next to the point ---
-	if (bHasCurve && ReferenceSize <= CutSize)
+	int32 ReferenceStart = 0;
+	int32 ReferenceEnd = 0;
+	if (bHasCurve && ReferenceSize <= LastSize && Curve.ComputeForSize(ReferenceSize, ReferenceStart, ReferenceEnd))
 	{
-		int32 Start = 0;
-		int32 End = 0;
-		Curve.ComputeForSize(ReferenceSize, Start, End);
-
-		const FVector2D ReferencePoint(ToX(ReferenceSize), ToY(End));
+		const FVector2D ReferencePoint(ToX(ReferenceSize), ToY(ReferenceEnd));
 		DrawLine(LayerId + 4, FVector2D(ReferencePoint.X, Bottom), ReferencePoint, MarkerColor, 1.0f);
 		DrawLabel(LayerId + 5, FVector2D(ReferencePoint.X, Bottom + 2.0), FormatLength(ReferenceSize), MarkerColor, 0.5);
-		DrawLabel(LayerId + 5, FVector2D(ReferencePoint.X - 4.0, ReferencePoint.Y - 14.0), FormatLength(End), MarkerColor, 1.0);
+		DrawLabel(LayerId + 5, FVector2D(ReferencePoint.X - 4.0, ReferencePoint.Y - 14.0), FormatLength(ReferenceEnd), MarkerColor, 1.0);
 	}
 
 	// --- Ends of the curve: the base at the left, the largest plotted size at the right ---
@@ -250,8 +255,9 @@ int32 SPCGExSmartCullingPreview::OnPaint(
 
 		if (!bNeverCull || CutSize >= MaxSize)
 		{
-			DrawLabel(LayerId + 5, FVector2D(Right - 2.0, ToY(SampleEnds.Last()) - 14.0), FormatLength(SampleEnds.Last()), LabelColor, 1.0);
-			DrawLabel(LayerId + 5, FVector2D(Right, Bottom + 2.0), FormatLength(MaxSize), LabelColor, 1.0);
+			const double LastX = ToX(LastSize);
+			DrawLabel(LayerId + 5, FVector2D(LastX - 2.0, ToY(SampleEnds.Last()) - 14.0), FormatLength(SampleEnds.Last()), LabelColor, 1.0);
+			DrawLabel(LayerId + 5, FVector2D(LastX, Bottom + 2.0), FormatLength(LastSize), LabelColor, 1.0);
 		}
 	}
 

@@ -4,6 +4,7 @@
 #include "Details/PCGExSmartCullingDetails.h"
 
 #include "UObject/Class.h"
+#include "UObject/PackageReload.h"
 #include "UObject/UObjectHash.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
@@ -13,34 +14,77 @@
 
 #pragma region FPCGExSmartCullingSettings
 
-double FPCGExSmartCullingSettings::GetSize(const FBox& InBounds) const
+double FPCGExSmartCullingSettings::GetSize(const FVector& InBoundsSize) const
 {
-	const FVector Size = InBounds.GetSize();
-
 	switch (SizeSource)
 	{
 	case EPCGExSmartCullingSize::Height:
-		return Size.Z;
+		return InBoundsSize.Z;
 	case EPCGExSmartCullingSize::Radius:
-		return Size.Size() * 0.5;
+		return InBoundsSize.Size() * 0.5;
 	case EPCGExSmartCullingSize::LargestAxis:
-		return Size.GetMax();
+		return InBoundsSize.GetMax();
 	case EPCGExSmartCullingSize::EquivalentSize:
-		return FMath::Pow(FMath::Max(Size.X * Size.Y * Size.Z, 0.0), 1.0 / 3.0);
+		return FMath::Pow(FMath::Max(InBoundsSize.X * InBoundsSize.Y * InBoundsSize.Z, 0.0), 1.0 / 3.0);
 	default:
 		ensureMsgf(false, TEXT("Unhandled EPCGExSmartCullingSize"));
 		return 0;
 	}
 }
 
-bool FPCGExSmartCullingSettings::Compute(const FBox& InBounds, const double InSizeScale, int32& OutStartDistance, int32& OutEndDistance) const
+void FPCGExSmartCullingSettings::AddPointSizes(const FBox& InBounds, const TConstPCGValueRange<FTransform>& InTransforms, const TConstArrayView<int32> InIndices, FPCGExSmartCullingPointSizes& InOutSizes) const
 {
-	if (!InBounds.IsValid)
+	const FVector BoundsSize = InBounds.GetSize();
+
+	// Per point, not per scale: with a non-uniform scale the point with the largest scale need not be the largest one.
+	for (const int32 Index : InIndices)
 	{
-		return false;
+		const double PointSize = GetSize(BoundsSize * InTransforms[Index].GetScale3D().GetAbs());
+
+		// A point scaled to nothing is not drawn: it must not drag the entry's size down to an unusable 0.
+		if (!(PointSize > 0) || !FMath::IsFinite(PointSize))
+		{
+			continue;
+		}
+
+		InOutSizes.Smallest = FMath::Min(InOutSizes.Smallest, PointSize);
+		InOutSizes.Largest = FMath::Max(InOutSizes.Largest, PointSize);
+		InOutSizes.Sum += PointSize;
+		InOutSizes.Num++;
+	}
+}
+
+double FPCGExSmartCullingSettings::GetSize(const FBox& InBounds, const FPCGExSmartCullingPointSizes* InPointSizes) const
+{
+	if (!InPointSizes || InPointSizes->Num == 0)
+	{
+		return GetSize(InBounds);
 	}
 
-	return ComputeForSize(GetSize(InBounds) * InSizeScale, OutStartDistance, OutEndDistance);
+	switch (PointScale)
+	{
+	case EPCGExSmartCullingPointScale::None:
+		return GetSize(InBounds);
+	case EPCGExSmartCullingPointScale::Min:
+		return InPointSizes->Smallest;
+	case EPCGExSmartCullingPointScale::Max:
+		return InPointSizes->Largest;
+	case EPCGExSmartCullingPointScale::Average:
+		return InPointSizes->Sum / InPointSizes->Num;
+	default:
+		ensureMsgf(false, TEXT("Unhandled EPCGExSmartCullingPointScale"));
+		return GetSize(InBounds);
+	}
+}
+
+bool FPCGExSmartCullingSettings::Compute(const FBox& InBounds, int32& OutStartDistance, int32& OutEndDistance) const
+{
+	return Compute(InBounds, nullptr, OutStartDistance, OutEndDistance);
+}
+
+bool FPCGExSmartCullingSettings::Compute(const FBox& InBounds, const FPCGExSmartCullingPointSizes* InPointSizes, int32& OutStartDistance, int32& OutEndDistance) const
+{
+	return InBounds.IsValid && ComputeForSize(GetSize(InBounds, InPointSizes), OutStartDistance, OutEndDistance);
 }
 
 bool FPCGExSmartCullingSettings::ComputeForSize(const double InSize, int32& OutStartDistance, int32& OutEndDistance) const
@@ -57,9 +101,11 @@ bool FPCGExSmartCullingSettings::ComputeForSize(const double InSize, int32& OutS
 		return true;
 	}
 
-	// A reference below the base would cull larger entries sooner: the base is the floor of both.
-	const double Reference = FMath::Max(ReferenceDistance, BaseDistance);
-	const double End = BaseDistance + (Reference - BaseDistance) * FMath::Pow(InSize / ReferenceSize, Exponent);
+	// Larger entries are never culled sooner: the base is the floor of the reference, and the exponent is not negative.
+	// Clamped here, not only in the details panel: override pins bypass its metadata.
+	const double Base = FMath::Max(BaseDistance, 0.0);
+	const double Reference = FMath::Max(ReferenceDistance, Base);
+	const double End = Base + (Reference - Base) * FMath::Pow(InSize / ReferenceSize, FMath::Max(Exponent, 0.0));
 	if (!FMath::IsFinite(End))
 	{
 		return false;
@@ -92,9 +138,9 @@ bool FPCGExSmartCullingDetails::SyncFromProfile()
 	return true;
 }
 
-void FPCGExSmartCullingDetails::Apply(const FBox& InBounds, const double InSizeScale, int32& InOutStartDistance, int32& InOutEndDistance) const
+void FPCGExSmartCullingDetails::Apply(const FBox& InBounds, const FPCGExSmartCullingPointSizes* InPointSizes, int32& InOutStartDistance, int32& InOutEndDistance) const
 {
-	Settings.Compute(InBounds, InSizeScale, InOutStartDistance, InOutEndDistance);
+	Settings.Compute(InBounds, InPointSizes, InOutStartDistance, InOutEndDistance);
 }
 
 #pragma endregion
@@ -130,10 +176,11 @@ void UPCGExSmartCullingProfile::EDITOR_NotifyHosts() const
 			continue;
 		}
 
+		// A host still loading syncs in its own PostLoad.
 		ForEachObjectOfClass(*ClassIt, [&Hosts](UObject* InObject)
 		{
 			Hosts.Add(InObject);
-		}, /*bIncludeDerivedClasses=*/false);
+		}, /*bIncludeDerivedClasses=*/false, RF_ClassDefaultObject | RF_NeedLoad | RF_NeedPostLoad);
 	}
 
 	for (const TWeakObjectPtr<UObject>& WeakHost : Hosts)
@@ -141,6 +188,23 @@ void UPCGExSmartCullingProfile::EDITOR_NotifyHosts() const
 		if (IPCGExSmartCullingHost* Host = Cast<IPCGExSmartCullingHost>(WeakHost.Get()))
 		{
 			Host->EDITOR_OnSmartCullingProfileChanged(this);
+		}
+	}
+}
+
+void UPCGExSmartCullingProfile::EDITOR_OnPackageReloaded(const EPackageReloadPhase InPhase, FPackageReloadedEvent* InEvent)
+{
+	// PostPackageFixup: the hosts' references already point at the reloaded profile. Batch phases carry no event.
+	if (InPhase != EPackageReloadPhase::PostPackageFixup || !InEvent)
+	{
+		return;
+	}
+
+	for (const TPair<UObject*, UObject*>& Repointed : InEvent->GetRepointedObjects())
+	{
+		if (const UPCGExSmartCullingProfile* Reloaded = Cast<UPCGExSmartCullingProfile>(Repointed.Value))
+		{
+			Reloaded->EDITOR_NotifyHosts();
 		}
 	}
 }

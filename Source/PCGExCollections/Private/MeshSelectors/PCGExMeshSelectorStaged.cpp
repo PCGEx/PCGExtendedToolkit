@@ -197,14 +197,44 @@ void UPCGExMeshSelectorStaged::PostLoad()
 	Super::PostLoad();
 
 	// The profile may have been edited while this selector was not loaded.
-	if (SmartCulling.Profile)
+	SyncSmartCullingFromProfile();
+}
+
+void UPCGExMeshSelectorStaged::SyncSmartCullingFromProfile()
+{
+	if (!SmartCulling.Profile)
 	{
-		SmartCulling.Profile->ConditionalPostLoad();
-		SmartCulling.SyncFromProfile();
+		return;
 	}
+
+	SmartCulling.Profile->ConditionalPostLoad();
+
+#if WITH_EDITOR
+	if (!SmartCulling.SyncFromProfile())
+	{
+		return;
+	}
+
+	// UPCGSettings caches its CRC in its own PostLoad: an owner that already ran it hashed the previous values, and
+	// the spawner would reuse components built from them. One still to run hashes the synced ones.
+	if (UPCGSettings* Owner = GetTypedOuter<UPCGSettings>(); Owner && !Owner->HasAnyFlags(RF_NeedPostLoad))
+	{
+		Owner->OnSettingsChangedDelegate.Broadcast(Owner, EPCGChangeType::Settings);
+	}
+#else
+	SmartCulling.SyncFromProfile();
+#endif
 }
 
 #if WITH_EDITOR
+void UPCGExMeshSelectorStaged::PostEditImport()
+{
+	Super::PostEditImport();
+
+	// A pasted selector carries the values its source mirrored when it was copied.
+	SyncSmartCullingFromProfile();
+}
+
 void UPCGExMeshSelectorStaged::EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile)
 {
 	// The owner is told its selector changed: the edit a details panel reports for any selector property.
@@ -390,6 +420,24 @@ bool UPCGExMeshSelectorStaged::SelectMeshInstances(FPCGStaticMeshSpawnerContext&
 		TArray<FPCGMeshInstanceList> MirroredLists;
 		TArray<FPCGMeshInstanceList> OutcomeLists;
 
+		// Gathered per entry, not per pick: the material variants of an entry are separate picks and must cull alike.
+		TMap<const FPCGExAssetCollectionEntry*, FPCGExSmartCullingPointSizes> EntryPointSizes;
+		if (bUseSmartCulling && SmartCulling.Settings.UsesPointScale())
+		{
+			for (const TPair<int64, int32>& Partition : CollectionMap->IndexedPartitions)
+			{
+				int16 MaterialPick = -1;
+				const FPCGExEntryAccessResult Result = CollectionMap->ResolveEntry(Partition.Key, MaterialPick);
+				if (!Result.IsValid() || !Result.Entry->IsType(PCGExAssetCollection::TypeIds::Mesh)
+					|| !static_cast<const FPCGExMeshCollectionEntry*>(Result.Entry)->bAllowSmartCulling)
+				{
+					continue;
+				}
+
+				SmartCulling.Settings.AddPointSizes(Result.Entry->Staging.Bounds, InTransforms, OutMeshInstances[Partition.Value].InstancesIndices, EntryPointSizes.FindOrAdd(Result.Entry));
+			}
+		}
+
 		for (const TPair<int64, int32>& Partition : CollectionMap->IndexedPartitions)
 		{
 			const FPCGExMeshCollectionEntry* Entry = nullptr;
@@ -435,11 +483,10 @@ bool UPCGExMeshSelectorStaged::SelectMeshInstances(FPCGStaticMeshSpawnerContext&
 				Entry->ApplyMaterials(MaterialPick, OutDescriptor);
 			}
 
-			// Per pick, before the swap and mirror splits copy the descriptor: every list of one entry culls alike.
+			// Before the swap and mirror splits copy the descriptor: every list of one entry culls alike.
 			if (bUseSmartCulling && Entry->bAllowSmartCulling)
 			{
-				// TODO: optional size scale from the largest scale among the pick's points (InTransforms over InstancesIndices).
-				SmartCulling.Apply(Entry->Staging.Bounds, 1.0, OutDescriptor.InstanceStartCullDistance, OutDescriptor.InstanceEndCullDistance);
+				SmartCulling.Apply(Entry->Staging.Bounds, EntryPointSizes.Find(Entry), OutDescriptor.InstanceStartCullDistance, OutDescriptor.InstanceEndCullDistance);
 			}
 
 			// Swaps go before the mirrored split, so mirrored twins inherit them. Points of one pick may follow different

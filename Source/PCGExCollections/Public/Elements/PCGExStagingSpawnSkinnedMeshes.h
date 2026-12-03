@@ -46,6 +46,7 @@ public:
 	virtual void PostLoad() override;
 #if WITH_EDITOR
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+	virtual void PostEditImport() override;
 #endif
 	//~End UObject
 
@@ -112,9 +113,7 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, InlineEditConditionToggle))
 	bool bUseSmartCulling = false;
 
-	/** Computes each entry's start/end cull distances from the size of its staged bounds, after the descriptor is resolved
-	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points; entries with Allow Smart
-	 *  Culling off keep their descriptor's. */
+	/** Computes each entry's cull distances from the size of its staged bounds, replacing its resolved descriptor's. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="bUseSmartCulling"))
 	FPCGExSmartCullingDetails SmartCulling;
 

@@ -13,6 +13,7 @@
 
 #if WITH_EDITOR
 #include "Editor.h"
+#include "Details/PCGExSmartCullingDetails.h"
 #include "Helpers/PCGExBrushDeltaExtension.h"
 #include "Styling/AppStyle.h"
 #include "UObject/PackageReload.h"
@@ -38,12 +39,14 @@ namespace PCGExCollectionsModule
 		GetMutableDefault<UPCGExCollectionsSettings>()->UpdateSettingsCaches(/*bLoadClasses=*/false);
 	}
 
-	void OnPackageReloaded(const EPackageReloadPhase Phase, FPackageReloadedEvent*)
+	void OnPackageReloaded(const EPackageReloadPhase Phase, FPackageReloadedEvent* Event)
 	{
 		if (Phase == EPackageReloadPhase::PostBatchPreGC)
 		{
 			GetMutableDefault<UPCGExCollectionsSettings>()->UpdateSettingsCaches(/*bLoadClasses=*/false);
 		}
+
+		UPCGExSmartCullingProfile::EDITOR_OnPackageReloaded(Phase, Event);
 	}
 #endif
 

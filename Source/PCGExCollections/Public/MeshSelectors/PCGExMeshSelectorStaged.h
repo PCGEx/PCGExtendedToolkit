@@ -53,9 +53,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(InlineEditConditionToggle))
 	bool bUseSmartCulling = false;
 
-	/** Computes each entry's start/end cull distances from the size of its staged bounds, after the descriptor is resolved
-	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points; entries with Allow Smart
-	 *  Culling off keep their descriptor's. */
+	/** Computes each entry's cull distances from the size of its staged bounds, replacing its resolved descriptor's. */
 	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(EditCondition="bUseSmartCulling"))
 	FPCGExSmartCullingDetails SmartCulling;
 
@@ -85,8 +83,13 @@ public:
 	/** Drives Layout > Populate From. A CallInEditor button can't: FObjectDetails renders those from
 	 *  a class layout that only runs for a details view's root objects, never a nested sub-object. */
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+	virtual void PostEditImport() override;
 	virtual void EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile) override;
 #endif
+
+protected:
+	/** Mirrors the followed profile into SmartCulling; in the editor, also has owning settings that already cached their CRC drop it. */
+	void SyncSmartCullingFromProfile();
 };
 
 namespace PCGExCollections

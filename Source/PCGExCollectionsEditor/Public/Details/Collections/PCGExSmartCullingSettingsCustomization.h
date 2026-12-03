@@ -5,6 +5,9 @@
 
 #include "IPropertyTypeCustomization.h"
 
+class FDetailWidgetRow;
+class IDetailChildrenBuilder;
+
 /**
  * FPCGExSmartCullingSettings without a header row: its default rows sit directly in the parent, plus a warning row under
  * Base Distance while it is above Reference Distance, and a plot of the mapping at the end. The authored values are
@@ -17,11 +20,11 @@ public:
 
 	virtual void CustomizeHeader(
 		TSharedRef<IPropertyHandle> PropertyHandle,
-		class FDetailWidgetRow& HeaderRow,
+		FDetailWidgetRow& HeaderRow,
 		IPropertyTypeCustomizationUtils& CustomizationUtils) override;
 
 	virtual void CustomizeChildren(
 		TSharedRef<IPropertyHandle> PropertyHandle,
-		class IDetailChildrenBuilder& ChildBuilder,
+		IDetailChildrenBuilder& ChildBuilder,
 		IPropertyTypeCustomizationUtils& CustomizationUtils) override;
 };

@@ -6,10 +6,13 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "UObject/Interface.h"
+#include "Utils/PCGValueRange.h"
 
 #include "PCGExSmartCullingDetails.generated.h"
 
 class UPCGExSmartCullingProfile;
+class FPackageReloadedEvent;
+enum class EPackageReloadPhase : uint8;
 
 UENUM(BlueprintType)
 enum class EPCGExSmartCullingSize : uint8
@@ -18,6 +21,24 @@ enum class EPCGExSmartCullingSize : uint8
 	Radius         = 1 UMETA(DisplayName = "Radius", ToolTip="Length of the bounds extent: the radius of the bounding sphere."),
 	LargestAxis    = 2 UMETA(DisplayName = "Largest Axis", ToolTip="Largest of the bounds' X, Y and Z sizes."),
 	EquivalentSize = 3 UMETA(DisplayName = "Equivalent Size", ToolTip="Cube root of the bounds' volume: the side of a cube of the same volume."),
+};
+
+UENUM(BlueprintType)
+enum class EPCGExSmartCullingPointScale : uint8
+{
+	None    = 0 UMETA(DisplayName = "None", ToolTip="The size of the staged bounds as they are, whatever the scale of the points."),
+	Min     = 1 UMETA(DisplayName = "Min", ToolTip="The size of the entry's smallest point: no point is drawn further than its own size warrants."),
+	Max     = 2 UMETA(DisplayName = "Max", ToolTip="The size of the entry's largest point: no point is culled sooner than its own size warrants."),
+	Average = 3 UMETA(DisplayName = "Average", ToolTip="The mean size of the entry's points."),
+};
+
+/** Sizes of the points of one entry, gathered over every pick of it: its material variants spawn as separate picks. */
+struct FPCGExSmartCullingPointSizes
+{
+	double Smallest = MAX_dbl;
+	double Largest = 0;
+	double Sum = 0;
+	int32 Num = 0;
 };
 
 /**
@@ -32,6 +53,10 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 	/** Which length of an entry's staged bounds stands for its size. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
 	EPCGExSmartCullingSize SizeSource = EPCGExSmartCullingSize::Height;
+
+	/** How the scale of an entry's points weighs on its size. Still one distance per entry: its points are reduced to one size. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
+	EPCGExSmartCullingPointScale PointScale = EPCGExSmartCullingPointScale::None;
 
 	/** Size the tuning is pinned at: an entry of this size is culled at Reference Distance. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, ClampMin=1, Units="cm"))
@@ -60,16 +85,35 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, ClampMin=0, ClampMax=1))
 	double StartRatio = 0.9;
 
-	double GetSize(const FBox& InBounds) const;
+	/** Size of bounds whose X, Y and Z sizes are InBoundsSize, per SizeSource. */
+	double GetSize(const FVector& InBoundsSize) const;
 
-	/** Base Distance is above Reference Distance: Compute then reads the reference as the base, so every size culls there. */
+	/** Size of InBounds, unscaled. */
+	double GetSize(const FBox& InBounds) const { return GetSize(InBounds.GetSize()); }
+
+	/** Whether the points of an entry weigh on its size: callers then gather them with AddPointSizes. */
+	bool UsesPointScale() const { return PointScale != EPCGExSmartCullingPointScale::None; }
+
+	/**
+	 * Adds to InOutSizes the size of each point InIndices of InTransforms: InBounds scaled per axis by the point's scale.
+	 * Points without a usable size (a zero scale) are left out.
+	 */
+	void AddPointSizes(const FBox& InBounds, const TConstPCGValueRange<FTransform>& InTransforms, TConstArrayView<int32> InIndices, FPCGExSmartCullingPointSizes& InOutSizes) const;
+
+	/** Size of an entry: InPointSizes reduced per PointScale, or InBounds' own size when PointScale is None or no point was gathered. */
+	double GetSize(const FBox& InBounds, const FPCGExSmartCullingPointSizes* InPointSizes) const;
+
+	/** Base Distance is above Reference Distance: ComputeForSize then reads the reference as the base, so every size culls there. */
 	bool HasInvertedDistances() const { return BaseDistance > ReferenceDistance; }
 
 	/**
-	 * Cull distances of an entry whose staged bounds are InBounds, both 0 when it is never culled. InSizeScale multiplies
-	 * the size read from the bounds. False, outputs untouched, when the bounds or the settings give no usable size.
+	 * Cull distances of an entry whose staged bounds are InBounds, both 0 when it is never culled. False, outputs
+	 * untouched, when the bounds or the settings give no usable size.
 	 */
-	bool Compute(const FBox& InBounds, double InSizeScale, int32& OutStartDistance, int32& OutEndDistance) const;
+	bool Compute(const FBox& InBounds, int32& OutStartDistance, int32& OutEndDistance) const;
+
+	/** Compute, with the size read through GetSize(InBounds, InPointSizes). */
+	bool Compute(const FBox& InBounds, const FPCGExSmartCullingPointSizes* InPointSizes, int32& OutStartDistance, int32& OutEndDistance) const;
 
 	/** Compute for a size already read from bounds: the one place the mapping lives. */
 	bool ComputeForSize(double InSize, int32& OutStartDistance, int32& OutEndDistance) const;
@@ -92,8 +136,11 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingDetails
 	/** Copies the profile's values over Settings. True when that changed them. */
 	bool SyncFromProfile();
 
-	/** Writes the distances Settings gives InBounds; leaves them untouched without a usable size. */
-	void Apply(const FBox& InBounds, double InSizeScale, int32& InOutStartDistance, int32& InOutEndDistance) const;
+	/**
+	 * Writes the distances Settings gives an entry of staged bounds InBounds; leaves them untouched without a usable size.
+	 * InPointSizes: what Settings.AddPointSizes gathered over every pick of the entry, so all its components cull alike.
+	 */
+	void Apply(const FBox& InBounds, const FPCGExSmartCullingPointSizes* InPointSizes, int32& InOutStartDistance, int32& InOutEndDistance) const;
 };
 
 /** Smart culling settings shared by any number of spawners: each mirrors the values and follows their edits. */
@@ -110,9 +157,11 @@ public:
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 	virtual void PostEditUndo() override;
 
-protected:
 	/** Has every loaded IPCGExSmartCullingHost re-sync. */
 	void EDITOR_NotifyHosts() const;
+
+	/** FCoreUObjectDelegates::OnPackageReloaded handler: hosts of a reloaded profile re-sync from its new values. */
+	static void EDITOR_OnPackageReloaded(EPackageReloadPhase InPhase, FPackageReloadedEvent* InEvent);
 #endif
 };
 
