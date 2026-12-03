@@ -380,6 +380,11 @@ namespace PCGExMeshExportHandler
 		{
 			return ContentEqualsIgnoringTags(static_cast<const FPCGExMeshCollectionEntry&>(Previous), static_cast<const FPCGExMeshCollectionEntry&>(Merged));
 		}
+
+		virtual void CarryUserAuthored(const FPCGExAssetCollectionEntry& Previous, FPCGExAssetCollectionEntry& Merged) const override
+		{
+			static_cast<FPCGExMeshCollectionEntry&>(Merged).bAllowSmartCulling = static_cast<const FPCGExMeshCollectionEntry&>(Previous).bAllowSmartCulling;
+		}
 	};
 }
 

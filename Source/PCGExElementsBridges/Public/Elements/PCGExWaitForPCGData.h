@@ -66,6 +66,7 @@ namespace PCGExWaitForPCGData
 	struct FGenerationConfig : PCGExPCGInterop::FGenerationConfig
 	{
 		bool bTrackSourceComponents = false;
+		bool bTrackOnlyWithinBounds = false;
 
 		void InitFrom(const UPCGExWaitForPCGDataSettings* Settings);
 	};
@@ -220,6 +221,10 @@ public:
 	/** If enabled, registers an editor-only dependency on each fetched component's owning actor, so this node re-runs when that source component regenerates. Off by default. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Gen & Wait Settings")
 	bool bTrackSourceComponents = false;
+
+	/** Editor only. A source component's regeneration refreshes just the partition cells its bounds overlap, not every cell. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Gen & Wait Settings", meta = (EditCondition = "bTrackSourceComponents"))
+	bool bTrackOnlyWithinBounds = false;
 
 	/** If enabled, available data will be output even if some required pins have no data. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Output", meta = (PCG_Overridable))

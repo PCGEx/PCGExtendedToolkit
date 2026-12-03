@@ -109,6 +109,14 @@ public:
 	{
 		return false;
 	}
+
+	/**
+	 * Copies onto Merged the user-authored fields of the entry type that Previous, the shared entry it replaces, held.
+	 * Called wherever Category is carried over; the base entry's own fields are the caller's.
+	 */
+	virtual void CarryUserAuthored(const FPCGExAssetCollectionEntry& Previous, FPCGExAssetCollectionEntry& Merged) const
+	{
+	}
 };
 
 /**

@@ -457,7 +457,7 @@ namespace PCGExPackActorData
 		{
 			for (AActor* ActorRef : UniqueActors)
 			{
-				Context->EDITOR_TrackPath(ActorRef);
+				Context->EDITOR_TrackPath(ActorRef, Settings->bTrackOnlyWithinBounds);
 			}
 		}
 

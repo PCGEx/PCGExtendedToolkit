@@ -187,6 +187,10 @@ struct PCGEXCOLLECTIONS_API FPCGExMeshCollectionEntry : public FPCGExAssetCollec
 	UPROPERTY(EditAnywhere, Category = Settings, meta=(DisplayName=" └─ SM Settings", EditCondition="!bIsSubCollection && DescriptorSource == EPCGExEntryVariationMode::Local", EditConditionHides, DisplayAfter="ISMDescriptor", PCGExCategoryGroup="Descriptors"))
 	FPCGExStaticMeshDescriptorExtras SMExtras;
 
+	/** Lets a spawner's Smart Culling compute this entry's cull distances. Off keeps the ones of its descriptor. */
+	UPROPERTY(EditAnywhere, Category = Settings, meta=(EditCondition="!bIsSubCollection", EditConditionHides, DisplayAfter="SMExtras", PCGExCategoryGroup="Descriptors"))
+	bool bAllowSmartCulling = true;
+
 #if WITH_EDITORONLY_DATA
 	/** LEGACY full SM descriptor. Folded into SMExtras by OnHostPostLoad; shared members now come from
 	 *  ISMDescriptor. */
