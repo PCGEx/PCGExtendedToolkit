@@ -6,8 +6,9 @@
 #include "IPropertyTypeCustomization.h"
 
 /**
- * FPCGExSmartCullingSettings with its default rows, plus a warning row under Base Distance while it is above Reference
- * Distance. The authored values are never changed here: FPCGExSmartCullingSettings::Compute clamps them.
+ * FPCGExSmartCullingSettings without a header row: its default rows sit directly in the parent, plus a warning row under
+ * Base Distance while it is above Reference Distance, and a plot of the mapping at the end. The authored values are
+ * never changed here: FPCGExSmartCullingSettings::ComputeForSize clamps them.
  */
 class FPCGExSmartCullingSettingsCustomization : public IPropertyTypeCustomization
 {

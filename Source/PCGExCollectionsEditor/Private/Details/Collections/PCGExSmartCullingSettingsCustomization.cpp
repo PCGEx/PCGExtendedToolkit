@@ -8,11 +8,23 @@
 #include "IDetailChildrenBuilder.h"
 #include "PropertyHandle.h"
 #include "Details/PCGExSmartCullingDetails.h"
+#include "Details/Collections/SPCGExSmartCullingPreview.h"
 #include "Styling/AppStyle.h"
 #include "Styling/StyleColors.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/STextBlock.h"
+
+namespace PCGExSmartCullingSettingsCustomization
+{
+	/** The struct behind InHandle; null on a mixed selection or an unreadable value. */
+	const FPCGExSmartCullingSettings* ReadSettings(const TSharedRef<IPropertyHandle>& InHandle)
+	{
+		void* RawData = nullptr;
+		return InHandle->GetValueData(RawData) == FPropertyAccess::Success ? static_cast<const FPCGExSmartCullingSettings*>(RawData) : nullptr;
+	}
+}
 
 TSharedRef<IPropertyTypeCustomization> FPCGExSmartCullingSettingsCustomization::MakeInstance()
 {
@@ -24,10 +36,8 @@ void FPCGExSmartCullingSettingsCustomization::CustomizeHeader(
 	FDetailWidgetRow& HeaderRow,
 	IPropertyTypeCustomizationUtils& CustomizationUtils)
 {
-	HeaderRow.NameContent()
-	[
-		PropertyHandle->CreatePropertyNameWidget()
-	];
+	// Left without content on purpose: FDetailPropertyRow::ShowOnlyChildren then lists the rows below in place of
+	// this one, still enabled or not by this property's own edit condition.
 }
 
 void FPCGExSmartCullingSettingsCustomization::CustomizeChildren(
@@ -35,13 +45,13 @@ void FPCGExSmartCullingSettingsCustomization::CustomizeChildren(
 	IDetailChildrenBuilder& ChildBuilder,
 	IPropertyTypeCustomizationUtils& CustomizationUtils)
 {
-	// Read from the struct itself, so the row and Compute agree on what inverted means. Hidden on a mixed selection.
+	using namespace PCGExSmartCullingSettingsCustomization;
+
+	// Read from the struct itself, so the row and Compute agree on what inverted means.
 	const TAttribute<EVisibility> WarningVisibility = TAttribute<EVisibility>::CreateLambda([PropertyHandle]()
 	{
-		void* RawData = nullptr;
-		const bool bInverted = PropertyHandle->GetValueData(RawData) == FPropertyAccess::Success && RawData
-			&& static_cast<const FPCGExSmartCullingSettings*>(RawData)->HasInvertedDistances();
-		return bInverted ? EVisibility::Visible : EVisibility::Collapsed;
+		const FPCGExSmartCullingSettings* Settings = ReadSettings(PropertyHandle);
+		return Settings && Settings->HasInvertedDistances() ? EVisibility::Visible : EVisibility::Collapsed;
 	});
 
 	uint32 NumChildren = 0;
@@ -88,4 +98,30 @@ void FPCGExSmartCullingSettingsCustomization::CustomizeChildren(
 			]
 		];
 	}
+
+	TSharedPtr<SPCGExSmartCullingPreview> Preview;
+
+	ChildBuilder.AddCustomRow(FText::FromString(TEXT("Preview")))
+	            .WholeRowContent()
+	[
+		SNew(SBox)
+		.HeightOverride(SPCGExSmartCullingPreview::DesiredHeight)
+		.Padding(0, 4)
+		[
+			SAssignNew(Preview, SPCGExSmartCullingPreview)
+			.Settings_Lambda([PropertyHandle]() -> TOptional<FPCGExSmartCullingSettings>
+			{
+				const FPCGExSmartCullingSettings* Settings = ReadSettings(PropertyHandle);
+				return Settings ? TOptional<FPCGExSmartCullingSettings>(*Settings) : TOptional<FPCGExSmartCullingSettings>();
+			})
+		]
+	];
+
+	PropertyHandle->SetOnChildPropertyValueChanged(FSimpleDelegate::CreateLambda([WeakPreview = TWeakPtr<SPCGExSmartCullingPreview>(Preview)]()
+	{
+		if (const TSharedPtr<SPCGExSmartCullingPreview> Pinned = WeakPreview.Pin())
+		{
+			Pinned->Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}));
 }

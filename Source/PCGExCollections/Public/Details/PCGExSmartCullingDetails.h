@@ -70,6 +70,9 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 	 * the size read from the bounds. False, outputs untouched, when the bounds or the settings give no usable size.
 	 */
 	bool Compute(const FBox& InBounds, double InSizeScale, int32& OutStartDistance, int32& OutEndDistance) const;
+
+	/** Compute for a size already read from bounds: the one place the mapping lives. */
+	bool ComputeForSize(double InSize, int32& OutStartDistance, int32& OutEndDistance) const;
 };
 
 /** Smart culling of a spawner: inline settings, or the mirror of a shared profile. The host owns the on/off toggle. */
@@ -78,13 +81,13 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingDetails
 {
 	GENERATED_BODY()
 
-	/** Shared settings. While one is set, Settings mirrors it and follows its edits. */
-	// Not overridable: Settings is only re-synced on load and on edits, never at execution.
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
-	TObjectPtr<UPCGExSmartCullingProfile> Profile;
-
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Profile == nullptr"))
 	FPCGExSmartCullingSettings Settings;
+
+	/** Shared settings. While one is set, the settings above mirror it and follow its edits. */
+	// Not overridable: Settings is only re-synced on load and on edits, never at execution. Declared last: shown last.
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
+	TObjectPtr<UPCGExSmartCullingProfile> Profile;
 
 	/** Copies the profile's values over Settings. True when that changed them. */
 	bool SyncFromProfile();

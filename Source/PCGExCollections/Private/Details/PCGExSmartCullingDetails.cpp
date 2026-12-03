@@ -35,18 +35,22 @@ double FPCGExSmartCullingSettings::GetSize(const FBox& InBounds) const
 
 bool FPCGExSmartCullingSettings::Compute(const FBox& InBounds, const double InSizeScale, int32& OutStartDistance, int32& OutEndDistance) const
 {
-	if (!InBounds.IsValid || ReferenceSize <= 0)
+	if (!InBounds.IsValid)
 	{
 		return false;
 	}
 
-	const double Size = GetSize(InBounds) * InSizeScale;
-	if (!(Size > 0))
+	return ComputeForSize(GetSize(InBounds) * InSizeScale, OutStartDistance, OutEndDistance);
+}
+
+bool FPCGExSmartCullingSettings::ComputeForSize(const double InSize, int32& OutStartDistance, int32& OutEndDistance) const
+{
+	if (!(InSize > 0) || ReferenceSize <= 0)
 	{
 		return false;
 	}
 
-	if (bNeverCullAbove && Size >= NeverCullAbove)
+	if (bNeverCullAbove && InSize >= NeverCullAbove)
 	{
 		OutStartDistance = 0;
 		OutEndDistance = 0;
@@ -55,7 +59,7 @@ bool FPCGExSmartCullingSettings::Compute(const FBox& InBounds, const double InSi
 
 	// A reference below the base would cull larger entries sooner: the base is the floor of both.
 	const double Reference = FMath::Max(ReferenceDistance, BaseDistance);
-	const double End = BaseDistance + (Reference - BaseDistance) * FMath::Pow(Size / ReferenceSize, Exponent);
+	const double End = BaseDistance + (Reference - BaseDistance) * FMath::Pow(InSize / ReferenceSize, Exponent);
 	if (!FMath::IsFinite(End))
 	{
 		return false;
