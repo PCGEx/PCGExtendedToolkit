@@ -96,6 +96,10 @@ struct PCGEXCOLLECTIONS_API FPCGExSkinnedMeshCollectionEntry : public FPCGExAsse
 	UPROPERTY(EditAnywhere, Category = Settings, meta=(DisplayName=" └─ Skinned Mesh Settings", EditCondition="!bIsSubCollection && DescriptorSource == EPCGExEntryVariationMode::Local", EditConditionHides, DisplayAfter="DescriptorSource", PCGExCategoryGroup="Descriptors"))
 	FPCGSoftSkinnedMeshComponentDescriptor Descriptor;
 
+	/** Lets a spawner's Smart Culling compute this entry's cull distances. Off keeps the ones of its descriptor. */
+	UPROPERTY(EditAnywhere, Category = Settings, meta=(EditCondition="!bIsSubCollection", EditConditionHides, DisplayAfter="Descriptor", PCGExCategoryGroup="Descriptors"))
+	bool bAllowSmartCulling = true;
+
 	// Asset & Material Handling
 
 	virtual void GetAssetPaths(TSet<FSoftObjectPath>& OutPaths) const override;

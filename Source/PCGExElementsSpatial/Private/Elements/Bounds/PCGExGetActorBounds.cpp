@@ -46,7 +46,7 @@ namespace PCGExGetActorBounds
 #if WITH_EDITOR
 void UPCGExGetActorBoundsBaseSettings::GetStaticTrackedKeys(FPCGSelectionKeyToSettingsMap& OutKeysToSettings, TArray<TObjectPtr<const UPCGGraph>>& OutVisitedGraphs) const
 {
-	PCGExActorBounds::AddStaticTrackedKeys(this, Selection, PCGExGetActorBounds::BoundsPinLabel, OutKeysToSettings);
+	PCGExActorBounds::AddStaticTrackedKeys(this, Selection, PCGExGetActorBounds::BoundsPinLabel, bTrackOnlyWithinBounds, OutKeysToSettings);
 }
 
 void UPCGExGetActorBoundsBaseSettings::PCGExApplyDeprecationBeforeUpdatePins(UPCGNode* InOutNode, TArray<TObjectPtr<UPCGPin>>& InputPins, TArray<TObjectPtr<UPCGPin>>& OutputPins)
@@ -202,7 +202,7 @@ bool FPCGExGetActorBoundsBaseElement::Boot(FPCGExContext* InContext) const
 	}
 
 #if WITH_EDITOR
-	PCGExActorBounds::RegisterDynamicTracking(Context, Selection, Cull, GET_MEMBER_NAME_CHECKED(UPCGExGetActorBoundsBaseSettings, Selection));
+	PCGExActorBounds::RegisterDynamicTracking(Context, Selection, Cull, Settings->bTrackOnlyWithinBounds, GET_MEMBER_NAME_CHECKED(UPCGExGetActorBoundsBaseSettings, Selection));
 #endif
 
 	Context->Output = PCGExGetActorBounds::PrepareOutput(Context, Context->Snapshots, PCGPinConstants::DefaultOutputLabel);

@@ -242,7 +242,7 @@ namespace PCGExActorBounds
 	}
 
 #if WITH_EDITOR
-	void AddStaticTrackedKeys(const UPCGSettings* InOwner, const FPCGExActorSelectionDetails& InSelection, const FName InBoundsPin, FPCGSelectionKeyToSettingsMap& OutKeysToSettings)
+	void AddStaticTrackedKeys(const UPCGSettings* InOwner, const FPCGExActorSelectionDetails& InSelection, const FName InBoundsPin, const bool bTrackOnlyWithinBounds, FPCGSelectionKeyToSettingsMap& OutKeysToSettings)
 	{
 		const UPCGNode* Node = Cast<const UPCGNode>(InOwner->GetOuter());
 		if (Node && Node->IsInputPinConnected(InBoundsPin))
@@ -253,22 +253,24 @@ namespace PCGExActorBounds
 		FPCGExActorSelectionDetails Selection = InSelection;
 		Selection.Init();
 
+		const bool bIsCulled = bTrackOnlyWithinBounds || InSelection.bMustOverlapSelf;
 		TArray<FPCGSelectionKey> Keys;
 		Selection.MakeTrackingKeys(Keys);
 		for (FPCGSelectionKey& Key : Keys)
 		{
-			OutKeysToSettings.FindOrAdd(MoveTemp(Key)).Emplace(InOwner, InSelection.bMustOverlapSelf);
+			OutKeysToSettings.FindOrAdd(MoveTemp(Key)).Emplace(InOwner, bIsCulled);
 		}
 	}
 
-	void RegisterDynamicTracking(FPCGExContext* InContext, const FPCGExActorSelectionDetails& InSelection, const FCull& InCull, const FName InSelectionProperty)
+	void RegisterDynamicTracking(FPCGExContext* InContext, const FPCGExActorSelectionDetails& InSelection, const FCull& InCull, const bool bTrackOnlyWithinBounds, const FName InSelectionProperty)
 	{
 		if (!InCull.InputBox.IsValid && !InContext->IsValueOverriden(InSelectionProperty))
 		{
 			return;
 		}
 
-		const bool bIsCulled = !InCull.InputBox.IsValid && InSelection.bMustOverlapSelf;
+		// An input box can reach past the cell, so only the explicit opt-in culls it.
+		const bool bIsCulled = bTrackOnlyWithinBounds || (!InCull.InputBox.IsValid && InSelection.bMustOverlapSelf);
 		TArray<FPCGSelectionKey> Keys;
 		InSelection.MakeTrackingKeys(Keys);
 		for (FPCGSelectionKey& Key : Keys)

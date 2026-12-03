@@ -619,7 +619,7 @@ public:
 #pragma endregion
 };
 
-UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Sampling", meta=(PCGExNodeLibraryDoc="metadata/keys/pack-actor-data/creating-a-custom-actor-data-packer"))
+UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Sampling", meta=(PCGExNodeLibraryDoc="metadata/keys/pack-actor-data"))
 class UPCGExPackActorDataSettings : public UPCGExPointsProcessorSettings
 {
 	GENERATED_BODY()
@@ -675,6 +675,11 @@ public:
 	/** When enabled, will track referenced actors and trigger a graph regeneration when their properties change. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings)
 	bool bTrackActors = true;
+
+	/** Editor only. A tracked actor's edit refreshes just the partition cells its bounds overlap, not every cell. A cell
+	 *  whose points reference an actor outside its own bounds then stays stale until it next regenerates. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (EditCondition = "bTrackActors"))
+	bool bTrackOnlyWithinBounds = false;
 
 	/** If enabled, will turn off uninitialized packer warning. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Warnings and Errors", meta=(PCG_NotOverridable, AdvancedDisplay))

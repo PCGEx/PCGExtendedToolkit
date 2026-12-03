@@ -22,11 +22,7 @@
 #include "PCGExVersion.h"
 #include "Helpers/PCGExDataCacheHelpers.h"
 #include "Helpers/PCGExPartitionActorHelpers.h"
-
-#if WITH_EDITOR
-#include "PCGWorldActor.h"
-#include "Helpers/PCGExObjectNotifyHelpers.h"
-#endif
+#include "Helpers/PCGExTrackingNotifyHelpers.h"
 
 #pragma region FPCGExDataCacheChange
 
@@ -397,45 +393,7 @@ void UPCGExDataCacheComponent::BroadcastChanged(const FPCGExDataCacheChange& InC
 
 void UPCGExDataCacheComponent::NotifyChanged(UObject* InWriter) const
 {
-#if WITH_EDITOR
-	check(IsInGameThread());
-
-	AActor* Owner = GetOwner();
-	if (!Owner) { return; }
-
-	// PCGActorTracker::ShouldIgnoreActor (FPCGActorTracker::OnObjectPropertyChanged) drops the PCG World Actor.
-	if (Owner->IsA<APCGWorldActor>())
-	{
-		UE_LOG(LogPCGEx, Verbose, TEXT("[Data Cache] Change notifications on the PCG World Actor are ignored by PCG tracking."));
-		return;
-	}
-
-	// FPCGActorTracker::ShouldDelayActor defers actors still registering components to its Tick; that dispatch would
-	// land after the scope below closed and re-trigger the writer. Skip rather than loop. (An unloaded level-instance
-	// hierarchy defers the same way and is not detected here.)
-	if (!Owner->HasActorRegisteredAllComponents())
-	{
-		UE_LOG(LogPCGEx, Verbose, TEXT("[Data Cache] '%s' is still registering components; change notification skipped."), *Owner->GetName());
-		return;
-	}
-
-	UPCGExDataCacheComponent* MutableThis = const_cast<UPCGExDataCacheComponent*>(this);
-	auto Broadcast = [MutableThis]() { PCGExEditor::NotifyObjectChanged(MutableThis); };
-
-	// The actor tracker maps this component to its owner, then FPCGComponentChangeHandler::ShouldDiscardComponent
-	// consults the tracked component's ORIGINAL component ignore list against {owner actor, this}. Dispatch is
-	// synchronous from here, so the engine's scope (Start / ON_SCOPE_EXIT Stop on the original) is enough.
-	if (UPCGComponent* WriterComponent = Cast<UPCGComponent>(InWriter))
-	{
-		WriterComponent->IgnoreChangeOriginDuringGenerationWithScope(Owner, Broadcast);
-	}
-	else
-	{
-		Broadcast();
-	}
-#else
-	(void)InWriter;
-#endif
+	PCGExPCGInterop::NotifyTrackedActorChanged(const_cast<UPCGExDataCacheComponent*>(this), InWriter);
 }
 
 void UPCGExDataCacheComponent::PurgeIfRecycled()
