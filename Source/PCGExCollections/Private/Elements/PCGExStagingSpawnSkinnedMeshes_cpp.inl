@@ -42,6 +42,13 @@ PCGEX_ELEMENT_BATCH_POINT_IMPL(StagingSpawnSkinnedMeshes)
 
 void UPCGExStagingSpawnSkinnedMeshesSettings::PostLoad()
 {
+	// The profile may have been edited while this node was not loaded. Before Super, so the CRC it caches sees the synced values.
+	if (SmartCulling.Profile)
+	{
+		SmartCulling.Profile->ConditionalPostLoad();
+		SmartCulling.SyncFromProfile();
+	}
+
 	Super::PostLoad();
 
 	if (!InstanceDataPackerParameters)
@@ -55,6 +62,17 @@ void UPCGExStagingSpawnSkinnedMeshesSettings::PostLoad()
 }
 
 #if WITH_EDITOR
+void UPCGExStagingSpawnSkinnedMeshesSettings::PostEditImport()
+{
+	Super::PostEditImport();
+
+	// A pasted node carries the values its source mirrored when it was copied; the cached CRC hashed those.
+	if (SmartCulling.SyncFromProfile())
+	{
+		OnSettingsChangedDelegate.Broadcast(this, EPCGChangeType::Settings);
+	}
+}
+
 void UPCGExStagingSpawnSkinnedMeshesSettings::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	if (PropertyChangedEvent.Property && PropertyChangedEvent.Property->GetFName() == GET_MEMBER_NAME_CHECKED(UPCGExStagingSpawnSkinnedMeshesSettings, InstanceDataPackerType))
@@ -62,7 +80,18 @@ void UPCGExStagingSpawnSkinnedMeshesSettings::PostEditChangeProperty(FPropertyCh
 		RefreshInstancePacker();
 	}
 
+	// Before Super caches the settings CRC.
+	if (PropertyChangedEvent.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(UPCGExStagingSpawnSkinnedMeshesSettings, SmartCulling))
+	{
+		SmartCulling.SyncFromProfile();
+	}
+
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+}
+
+void UPCGExStagingSpawnSkinnedMeshesSettings::EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile)
+{
+	PCGExSmartCulling::EDITOR_Resync(SmartCulling, InProfile, this, FindFProperty<FProperty>(GetClass(), GET_MEMBER_NAME_CHECKED(UPCGExStagingSpawnSkinnedMeshesSettings, SmartCulling)));
 }
 #endif
 
@@ -430,6 +459,19 @@ namespace PCGExStagingSpawnSkinnedMeshes
 		const bool bPacksNatively = PacksNatively();
 		const int32 ConstantAnimationIndex = AnimationIndices.IsEmpty() ? AnimationIndexSV->Read(0) : 0;
 
+		// Gathered per entry, not per partition: the material variants of an entry are separate partitions and must cull alike.
+		TMap<const FPCGExSkinnedMeshCollectionEntry*, FPCGExSmartCullingPointSizes> EntryPointSizes;
+		if (Settings->bUseSmartCulling && Settings->SmartCulling.Settings.UsesPointScale())
+		{
+			for (const FPartition& Partition : Partitions)
+			{
+				if (Partition.Entry->bAllowSmartCulling)
+				{
+					Settings->SmartCulling.Settings.AddPointSizes(Partition.Entry->Staging.Bounds, Transforms, Partition.List.InstancePointIndices, EntryPointSizes.FindOrAdd(Partition.Entry));
+				}
+			}
+		}
+
 		for (FPartition& Partition : Partitions)
 		{
 			FPCGSoftSkinnedMeshComponentDescriptor& Descriptor = Partition.List.Descriptor;
@@ -449,6 +491,11 @@ namespace PCGExStagingSpawnSkinnedMeshes
 			if (Settings->bForceDisableCollisions)
 			{
 				Descriptor.BodyInstance.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			}
+
+			if (Settings->bUseSmartCulling && Partition.Entry->bAllowSmartCulling)
+			{
+				Settings->SmartCulling.Apply(Partition.Entry->Staging.Bounds, EntryPointSizes.Find(Partition.Entry), Descriptor.InstanceStartCullDistance, Descriptor.InstanceEndCullDistance);
 			}
 
 			if (!Descriptor.TransformProvider.IsNull())
