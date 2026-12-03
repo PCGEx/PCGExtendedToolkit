@@ -4,17 +4,19 @@
 #pragma once
 
 #include "MeshSelectors/PCGMeshSelectorBase.h"
+#include "Details/PCGExSmartCullingDetails.h"
 #include "PCGExPropertyFloatPacker.h"
 #include "PCGExMeshSelectorStaged.generated.h"
 
 UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), DisplayName="[PCGEx] Staging Data", meta=(PCGExNodeLibraryDoc="staging/utilities/staging-data-mesh-selector"))
-class UPCGExMeshSelectorStaged : public UPCGMeshSelectorBase
+class UPCGExMeshSelectorStaged : public UPCGMeshSelectorBase, public IPCGExSmartCullingHost
 {
 	GENERATED_BODY()
 
 public:
 	virtual bool SelectMeshInstances(FPCGStaticMeshSpawnerContext& Context, const UPCGStaticMeshSpawnerSettings* Settings, const UPCGBasePointData* InPointData, TArray<FPCGMeshInstanceList>& OutMeshInstances, UPCGBasePointData* OutPointData) const override;
 	virtual void Serialize(FArchive& Ar) override;
+	virtual void PostLoad() override;
 
 	/** Staging layer this selector reads staged picks from (and strips from output points). None = default layer (PCGEx/CollectionEntry); otherwise the layer name is appended (PCGEx/CollectionEntry/<layer>). Other layers' attributes pass through untouched. */
 	UPROPERTY(EditAnywhere, Category = MeshSelector, AdvancedDisplay)
@@ -48,6 +50,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(DisplayName="Descriptor Override", EditCondition="bUseTemplateDescriptor"))
 	FPCGSoftISMComponentDescriptor TemplateDescriptor;
 
+	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(InlineEditConditionToggle))
+	bool bUseSmartCulling = false;
+
+	/** Computes each entry's cull distances from the size of its staged bounds, replacing its resolved descriptor's. */
+	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(EditCondition="bUseSmartCulling"))
+	FPCGExSmartCullingDetails SmartCulling;
+
 	UPROPERTY(EditAnywhere, Category = MeshSelector)
 	bool bUseTimeSlicing = false;
 
@@ -74,7 +83,13 @@ public:
 	/** Drives Layout > Populate From. A CallInEditor button can't: FObjectDetails renders those from
 	 *  a class layout that only runs for a details view's root objects, never a nested sub-object. */
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+	virtual void PostEditImport() override;
+	virtual void EDITOR_OnSmartCullingProfileChanged(const UPCGExSmartCullingProfile* InProfile) override;
 #endif
+
+protected:
+	/** Mirrors the followed profile into SmartCulling; in the editor, also has owning settings that already cached their CRC drop it. */
+	void SyncSmartCullingFromProfile();
 };
 
 namespace PCGExCollections

@@ -1024,6 +1024,7 @@ namespace PCGExSharedCompact
 					{
 						Merged.Tags = P.Tags;
 						Merged.Category = P.Category;
+						Policy.CarryUserAuthored(*P.Identity.GetPtr<FPCGExAssetCollectionEntry>(), Merged);
 						// PropertyOverrides is NOT preserved: it is derived from per-export contributions.
 						// Category is user-authored; so are Tags unless the policy makes them identity
 						// (meshes), where an exact match already implies equal tags.
@@ -1100,6 +1101,7 @@ namespace PCGExSharedCompact
 			if (Best)
 			{
 				Merged.Category = Best->Category;
+				Policy.CarryUserAuthored(*Best->Identity.GetPtr<FPCGExAssetCollectionEntry>(), Merged);
 				if (!Best->bEntryIdClaimed)
 				{
 					Merged.EntryId = Best->EntryId;
