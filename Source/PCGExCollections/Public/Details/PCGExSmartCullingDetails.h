@@ -45,7 +45,7 @@ struct FPCGExSmartCullingPointSizes
  * Maps the size of an entry's staged bounds to instance cull distances:
  * End = BaseDistance + (ReferenceDistance - BaseDistance) * (Size / ReferenceSize) ^ Exponent.
  */
-USTRUCT(BlueprintType)
+USTRUCT(BlueprintType, meta=(PCGExNodeLibraryDoc="staging/common-settings/smart-culling"))
 struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 {
 	GENERATED_BODY()
@@ -129,9 +129,9 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingDetails
 	FPCGExSmartCullingSettings Settings;
 
 	/** Shared settings. While one is set, the settings above mirror it and follow its edits. */
-	// Not overridable: Settings is only re-synced on load and on edits, never at execution. Declared last: shown last.
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
 	TObjectPtr<UPCGExSmartCullingProfile> Profile;
+	// Profile is not overridable: Settings is only re-synced on load and on edits, never at execution. Declared last: shown last.
 
 	/** Copies the profile's values over Settings. True when that changed them. */
 	bool SyncFromProfile();
