@@ -469,7 +469,7 @@ namespace PCGExStagingSpawnSkinnedMeshes
 				Descriptor.BodyInstance.SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			}
 
-			if (Partition.Entry->bAllowSmartCulling)
+			if (Settings->bUseSmartCulling && Partition.Entry->bAllowSmartCulling)
 			{
 				// TODO: optional size scale from the largest scale among the partition's points (Transforms over InstancePointIndices).
 				Settings->SmartCulling.Apply(Partition.Entry->Staging.Bounds, 1.0, Descriptor.InstanceStartCullDistance, Descriptor.InstanceEndCullDistance);

@@ -50,9 +50,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(DisplayName="Descriptor Override", EditCondition="bUseTemplateDescriptor"))
 	FPCGSoftISMComponentDescriptor TemplateDescriptor;
 
+	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(InlineEditConditionToggle))
+	bool bUseSmartCulling = false;
+
 	/** Computes each entry's start/end cull distances from the size of its staged bounds, after the descriptor is resolved
-	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points. */
-	UPROPERTY(EditAnywhere, Category = MeshSelector)
+	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points; entries with Allow Smart
+	 *  Culling off keep their descriptor's. */
+	UPROPERTY(EditAnywhere, Category = MeshSelector, meta=(EditCondition="bUseSmartCulling"))
 	FPCGExSmartCullingDetails SmartCulling;
 
 	UPROPERTY(EditAnywhere, Category = MeshSelector)

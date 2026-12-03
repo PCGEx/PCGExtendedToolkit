@@ -62,6 +62,9 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 
 	double GetSize(const FBox& InBounds) const;
 
+	/** Base Distance is above Reference Distance: Compute then reads the reference as the base, so every size culls there. */
+	bool HasInvertedDistances() const { return BaseDistance > ReferenceDistance; }
+
 	/**
 	 * Cull distances of an entry whose staged bounds are InBounds, both 0 when it is never culled. InSizeScale multiplies
 	 * the size read from the bounds. False, outputs untouched, when the bounds or the settings give no usable size.
@@ -69,29 +72,24 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 	bool Compute(const FBox& InBounds, double InSizeScale, int32& OutStartDistance, int32& OutEndDistance) const;
 };
 
-/** Opt-in smart culling of a spawner: inline settings, or the mirror of a shared profile. */
+/** Smart culling of a spawner: inline settings, or the mirror of a shared profile. The host owns the on/off toggle. */
 USTRUCT(BlueprintType)
 struct PCGEXCOLLECTIONS_API FPCGExSmartCullingDetails
 {
 	GENERATED_BODY()
 
-	/** Computes each entry's cull distances from the size of its staged bounds, replacing the ones of its descriptor.
-	 *  Entries with Allow Smart Culling off keep theirs. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
-	bool bEnabled = false;
-
 	/** Shared settings. While one is set, Settings mirrors it and follows its edits. */
 	// Not overridable: Settings is only re-synced on load and on edits, never at execution.
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable, EditCondition="bEnabled"))
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
 	TObjectPtr<UPCGExSmartCullingProfile> Profile;
 
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="bEnabled && Profile == nullptr"))
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Profile == nullptr"))
 	FPCGExSmartCullingSettings Settings;
 
 	/** Copies the profile's values over Settings. True when that changed them. */
 	bool SyncFromProfile();
 
-	/** Writes the distances Settings gives InBounds; leaves them untouched when disabled or without a usable size. */
+	/** Writes the distances Settings gives InBounds; leaves them untouched without a usable size. */
 	void Apply(const FBox& InBounds, double InSizeScale, int32& InOutStartDistance, int32& InOutEndDistance) const;
 };
 
@@ -102,7 +100,7 @@ class PCGEXCOLLECTIONS_API UPCGExSmartCullingProfile : public UDataAsset
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Settings, meta=(ShowOnlyInnerProperties))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Settings)
 	FPCGExSmartCullingSettings Settings;
 
 #if WITH_EDITOR

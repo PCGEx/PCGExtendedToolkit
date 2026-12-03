@@ -109,9 +109,13 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
 	bool bForceDisableCollisions = false;
 
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, InlineEditConditionToggle))
+	bool bUseSmartCulling = false;
+
 	/** Computes each entry's start/end cull distances from the size of its staged bounds, after the descriptor is resolved
-	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
+	 *  (Descriptor Override included). One distance per entry, whatever the scale of its points; entries with Allow Smart
+	 *  Culling off keep their descriptor's. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="bUseSmartCulling"))
 	FPCGExSmartCullingDetails SmartCulling;
 
 	// --- Animation ---

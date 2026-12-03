@@ -436,7 +436,7 @@ bool UPCGExMeshSelectorStaged::SelectMeshInstances(FPCGStaticMeshSpawnerContext&
 			}
 
 			// Per pick, before the swap and mirror splits copy the descriptor: every list of one entry culls alike.
-			if (Entry->bAllowSmartCulling)
+			if (bUseSmartCulling && Entry->bAllowSmartCulling)
 			{
 				// TODO: optional size scale from the largest scale among the pick's points (InTransforms over InstancesIndices).
 				SmartCulling.Apply(Entry->Staging.Bounds, 1.0, OutDescriptor.InstanceStartCullDistance, OutDescriptor.InstanceEndCullDistance);

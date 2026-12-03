@@ -53,7 +53,9 @@ bool FPCGExSmartCullingSettings::Compute(const FBox& InBounds, const double InSi
 		return true;
 	}
 
-	const double End = BaseDistance + (ReferenceDistance - BaseDistance) * FMath::Pow(Size / ReferenceSize, Exponent);
+	// A reference below the base would cull larger entries sooner: the base is the floor of both.
+	const double Reference = FMath::Max(ReferenceDistance, BaseDistance);
+	const double End = BaseDistance + (Reference - BaseDistance) * FMath::Pow(Size / ReferenceSize, Exponent);
 	if (!FMath::IsFinite(End))
 	{
 		return false;
@@ -88,10 +90,7 @@ bool FPCGExSmartCullingDetails::SyncFromProfile()
 
 void FPCGExSmartCullingDetails::Apply(const FBox& InBounds, const double InSizeScale, int32& InOutStartDistance, int32& InOutEndDistance) const
 {
-	if (bEnabled)
-	{
-		Settings.Compute(InBounds, InSizeScale, InOutStartDistance, InOutEndDistance);
-	}
+	Settings.Compute(InBounds, InSizeScale, InOutStartDistance, InOutEndDistance);
 }
 
 #pragma endregion
