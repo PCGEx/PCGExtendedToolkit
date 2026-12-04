@@ -296,6 +296,48 @@ namespace PCGExBinPacking3D
 		FBP3DItem() = default;
 	};
 
+	// Every item input the placement search reads: equal signatures get the same answer from the same bins
+	struct FBP3DItemSignature
+	{
+		FVector Size = FVector::ZeroVector;
+		FVector Padding = FVector::ZeroVector;
+		double Weight = 0.0;
+		double LoadBearingThreshold = 1.0;
+		double MinSupportRatio = 0.0;
+		int32 Category = -1;
+
+		FBP3DItemSignature() = default;
+
+		explicit FBP3DItemSignature(const FBP3DItem& InItem)
+			: Size(InItem.OriginalSize)
+			  , Padding(InItem.Padding)
+			  , Weight(InItem.Weight)
+			  , LoadBearingThreshold(InItem.LoadBearingThreshold)
+			  , MinSupportRatio(InItem.MinSupportRatio)
+			  , Category(InItem.Category)
+		{
+		}
+
+		bool operator==(const FBP3DItemSignature& Other) const
+		{
+			return Size == Other.Size &&
+				Padding == Other.Padding &&
+				Weight == Other.Weight &&
+				LoadBearingThreshold == Other.LoadBearingThreshold &&
+				MinSupportRatio == Other.MinSupportRatio &&
+				Category == Other.Category;
+		}
+
+		friend uint32 GetTypeHash(const FBP3DItemSignature& Key)
+		{
+			uint32 Hash = HashCombineFast(GetTypeHash(Key.Size), GetTypeHash(Key.Padding));
+			Hash = HashCombineFast(Hash, GetTypeHash(Key.Weight));
+			Hash = HashCombineFast(Hash, GetTypeHash(Key.LoadBearingThreshold));
+			Hash = HashCombineFast(Hash, GetTypeHash(Key.MinSupportRatio));
+			return HashCombineFast(Hash, GetTypeHash(Key.Category));
+		}
+	};
+
 	// Placement candidate with paper objective scores
 	struct FBP3DPlacementCandidate
 	{
@@ -305,6 +347,8 @@ namespace PCGExBinPacking3D
 		FVector RotatedSize = FVector::ZeroVector;
 		FVector PlacementMin = FVector::ZeroVector;
 		FVector EffectivePadding = FVector::ZeroVector;
+		// Box the overlap test passed with; contact scoring reads the same one
+		FBox PaddedBox = FBox(ForceInit);
 		double Score = TNumericLimits<double>::Max();
 
 		// Paper objective scores (all [0,1], lower = better)
@@ -328,6 +372,20 @@ namespace PCGExBinPacking3D
 		static FVector RotateSize(const FVector& Size, const FRotator& Rotation);
 	};
 
+	// One orientation of an item, resolved once per item and tested against every extreme point
+	struct PCGEXELEMENTSSPATIAL_API FBP3DOrientation
+	{
+		FRotator Rotation = FRotator::ZeroRotator;
+		FVector RotatedSize = FVector::ZeroVector;
+		FVector EffectivePadding = FVector::ZeroVector;
+		FVector PaddedSize = FVector::ZeroVector;
+
+		FBP3DOrientation() = default;
+
+		// Absolute padding stays on the bin axes; otherwise it turns with the item.
+		FBP3DOrientation(const FVector& ItemSize, const FVector& ItemPadding, const FRotator& InRotation, bool bAbsolutePadding);
+	};
+
 	// Bin using Extreme Point placement (replaces guillotine-cut free-space approach)
 	class PCGEXELEMENTSSPATIAL_API FBP3DBin : public TSharedFromThis<FBP3DBin>
 	{
@@ -343,6 +401,7 @@ namespace PCGExBinPacking3D
 		void GenerateExtremePoints(const FBox& PaddedItemBox);
 		void RemoveInvalidExtremePoints(const FBox& PaddedItemBox);
 		FVector ProjectPoint(const FVector& RawPoint) const;
+		bool IsCoveredBy(const FVector& Point, const FBox& PaddedItemBox) const;
 		bool IsInsideAnyItem(const FVector& Point) const;
 
 	public:
@@ -350,7 +409,10 @@ namespace PCGExBinPacking3D
 		FBox Bounds;
 		FTransform Transform;
 
-		bool bAbsolutePadding = true;
+		// Also drops extreme points lying on an item's pack-origin faces, where nothing thicker than the overlap
+		// tolerance fits. Only valid when every padded item dimension exceeds 2 * KINDA_SMALL_NUMBER.
+		bool bRetireCoveredPoints = false;
+
 		TArray<FBP3DItem> Items;
 
 		// Weight constraint
@@ -381,12 +443,8 @@ namespace PCGExBinPacking3D
 		bool HasOverlap(const FBox& TestBox) const;
 		double ComputeContactScore(const FBox& TestBox) const;
 
-		bool EvaluatePlacement(
-			const FVector& ItemSize,
-			const FVector& ItemPadding,
-			int32 EPIndex,
-			const FRotator& Rotation,
-			FBP3DPlacementCandidate& OutCandidate) const;
+		// Fills everything but ContactScore and Score: the caller scores contact, after its own rejections.
+		bool EvaluatePlacement(const FBP3DOrientation& Orientation, int32 EPIndex, FBP3DPlacementCandidate& OutCandidate) const;
 
 		bool CheckLoadBearing(const FBP3DPlacementCandidate& Candidate, double ItemWeight, double Threshold) const;
 		double ComputeSupportRatio(const FBox& ItemBox) const;
@@ -411,12 +469,15 @@ namespace PCGExBinPacking3D
 
 		TArray<int32> ProcessingOrder;
 
+		// Items that found no placement since the last commit; bins only change on commit
+		TSet<FBP3DItemSignature> UnplaceableSignatures;
+
 		// Affinity lookup structures
 		TSet<uint64> NegativeAffinityPairs;
 		TMap<int32, int32> PositiveAffinityGroup;
 
 		FBP3DPlacementCandidate FindBestPlacement(const FBP3DItem& InItem);
-		double ComputeFinalScore(const FBP3DPlacementCandidate& Candidate) const;
+		double ComputeBaseScore(const FBP3DPlacementCandidate& Candidate) const;
 
 		// Affinity helpers
 		void BuildAffinityLookups();
