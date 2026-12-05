@@ -26,7 +26,7 @@ enum class EPCGExComponentGenerationTrigger : uint8
  * Values are compared first, so a generation that changes nothing dirties nothing. No data pins: ordered through
  * its execution dependency, with a dependency-only output for what must run after it.
  */
-UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category = "PCGEx|Misc", meta = (Keywords = "pcgex component owner actor tags editor only cook generation trigger on demand setup", PCGExNodeLibraryDoc = "utilities/mutate-executing-component"))
+UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category = "PCGEx|Misc", meta = (Keywords = "pcgex component owner actor tags editor only cook generation trigger on demand setup tracking landscape", PCGExNodeLibraryDoc = "utilities/mutate-executing-component"))
 class UPCGExMutateExecutingComponentSettings : public UPCGExSettings
 {
 	GENERATED_BODY()
@@ -94,6 +94,23 @@ public:
 	 *  On a partitioned component, each local component also gets it as it executes. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Component", meta = (PCG_Overridable, EditCondition = "bSetEditorOnly"))
 	bool bEditorOnly = true;
+
+	/** InlineEditConditionToggle shows no tooltip of its own: Only Track Itself carries it. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Component", meta = (PCG_Overridable, InlineEditConditionToggle))
+	bool bSetOnlyTrackItself = false;
+
+	/** When enabled, sets Only Track Itself: the component only refreshes on changes to its own owner. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Component", meta = (PCG_Overridable, EditCondition = "bSetOnlyTrackItself"))
+	bool bOnlyTrackItself = true;
+
+	/** InlineEditConditionToggle shows no tooltip of its own: Ignore Landscape Tracking carries it. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Component", meta = (PCG_Overridable, InlineEditConditionToggle))
+	bool bSetIgnoreLandscapeTracking = false;
+
+	/** When enabled, sets Ignore Landscape Tracking: landscape changes no longer refresh the component.
+	 *  Off cannot restore tracking that the graph's own Ignore Landscape Tracking disables. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Component", meta = (PCG_Overridable, EditCondition = "bSetIgnoreLandscapeTracking"))
+	bool bIgnoreLandscapeTracking = true;
 
 	/** Comma separated tags added to the component's tags. `Key:Value` replaces the tags sharing its key. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Component", meta = (PCG_Overridable))

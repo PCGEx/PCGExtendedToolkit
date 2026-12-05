@@ -168,6 +168,19 @@ namespace PCGExMutateExecutingComponent
 			}
 		}
 
+		// Both tracking flags are read on the original only: FPCGTrackingManager registers no local component.
+		if (InSettings->bSetOnlyTrackItself && Component->bOnlyTrackItself != InSettings->bOnlyTrackItself)
+		{
+			Component->Modify();
+			Component->bOnlyTrackItself = InSettings->bOnlyTrackItself;
+		}
+
+		if (InSettings->bSetIgnoreLandscapeTracking && Component->bIgnoreLandscapeTracking != InSettings->bIgnoreLandscapeTracking)
+		{
+			Component->Modify();
+			Component->bIgnoreLandscapeTracking = InSettings->bIgnoreLandscapeTracking;
+		}
+
 		const bool bByKey = InSettings->bRemoveValueTagsByKey;
 		const bool bComponentTagsChanged = ApplyTags(Component, Component->ComponentTags, InSettings->AddComponentTags, InSettings->RemoveComponentTags, bByKey);
 		const bool bOwnerTagsChanged = ApplyTags(Owner, Owner->Tags, InSettings->AddOwnerTags, InSettings->RemoveOwnerTags, bByKey);
