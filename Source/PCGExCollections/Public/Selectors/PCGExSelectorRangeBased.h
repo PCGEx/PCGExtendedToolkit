@@ -260,9 +260,9 @@ public:
 };
 
 /**
- * Palette node: "Selector : Range-Based".
+ * Palette node: "Selector : Range-Based". Hidden from the palette: Selector : Rule-Based covers it (Range rules).
  */
-UCLASS(BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Collections|Distribution", meta=(PCGExNodeLibraryDoc="staging/selectors/selector-range-based"))
+UCLASS(Hidden, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Collections|Distribution", meta=(PCGExNodeLibraryDoc="staging/selectors/selector-range-based"))
 class PCGEXCOLLECTIONS_API UPCGExSelectorRangeBasedFactoryProviderSettings : public UPCGExSelectorFactoryProviderSettings
 {
 	GENERATED_BODY()

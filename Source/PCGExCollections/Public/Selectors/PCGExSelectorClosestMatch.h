@@ -277,7 +277,8 @@ public:
 		const PCGExAssetCollection::FCategory* Target) const override;
 };
 
-UCLASS(BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Collections|Distribution", meta=(PCGExNodeLibraryDoc="staging/selectors/selector-closest-match"))
+// Hidden from the palette: Selector : Rule-Based covers it (Nearest rules under the Nearest pick).
+UCLASS(Hidden, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Collections|Distribution", meta=(PCGExNodeLibraryDoc="staging/selectors/selector-closest-match"))
 class PCGEXCOLLECTIONS_API UPCGExSelectorClosestMatchFactoryProviderSettings : public UPCGExSelectorFactoryProviderSettings
 {
 	GENERATED_BODY()

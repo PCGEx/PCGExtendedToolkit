@@ -118,9 +118,9 @@ public:
 };
 
 /**
- * Palette node: "Selector : Curve-Remapped Weight".
+ * Palette node: "Selector : Curve-Remapped Weight". Hidden from the palette: Selector : Rule-Based covers it (Curve rules).
  */
-UCLASS(BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Collections|Distribution", meta=(PCGExNodeLibraryDoc="staging/selectors/selector-curve-remapped-weight"))
+UCLASS(Hidden, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Collections|Distribution", meta=(PCGExNodeLibraryDoc="staging/selectors/selector-curve-remapped-weight"))
 class PCGEXCOLLECTIONS_API UPCGExSelectorCurveRemappedFactoryProviderSettings : public UPCGExSelectorFactoryProviderSettings
 {
 	GENERATED_BODY()
