@@ -3,6 +3,7 @@
 
 #include "Tensors/PCGExTensorPhysicsField.h"
 
+#include "Containers/BitArray.h"
 #include "Containers/PCGExManagedObjects.h"
 #include "Core/PCGExContext.h"
 #include "Core/PCGExTensorOperation.h"
@@ -138,10 +139,12 @@ namespace PCGExTensorPhysicsField
 	};
 
 	/**
-	 * Copies the Linear Force and Linear Velocity vector commands of Recorded into the snapshot. A command equal to one
-	 * already in the snapshot at DedupStart or later is skipped. Returns how many were added.
+	 * Copies the Linear Force and Linear Velocity vector commands of one command list into the snapshot. Each command
+	 * is first paired with an equal snapshot command at GroupStart or later that InOutPaired does not mark yet; only
+	 * a command left without a pair is added. Within one list every command is its own application, so equal commands
+	 * are all kept. InOutPaired is indexed from GroupStart. Returns how many were added.
 	 */
-	int32 AppendLinearCommands(const TArray<FFieldSystemCommand>& Recorded, const int32 DedupStart, const bool bAllowRandom, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom)
+	int32 AppendLinearCommands(const TArray<FFieldSystemCommand>& Recorded, const int32 GroupStart, const bool bAllowRandom, TBitArray<>& InOutPaired, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom)
 	{
 		int32 Added = 0;
 		for (const FFieldSystemCommand& Command : Recorded)
@@ -149,39 +152,54 @@ namespace PCGExTensorPhysicsField
 			// Scalar and integer fields (strain, dynamic state, ...) and angular targets are not flow directions.
 			if (!Command.RootNode.IsValid() || Command.RootNode->Type() != FFieldNodeBase::EField_FVector || !IsLinearTarget(Command.PhysicsType)) { continue; }
 
-			// A field sent again (every tick, or to both the Chaos and world buffers) counts once.
-			bool bDuplicate = false;
-			for (int32 i = DedupStart; i < OutSnapshot.Commands.Num() && !bDuplicate; i++)
-			{
-				const FFieldSystemCommand& Other = OutSnapshot.Commands[i];
-				bDuplicate = Other.PhysicsType == Command.PhysicsType && FieldsEqual(Other.RootNode, Command.RootNode);
-			}
-			if (bDuplicate) { continue; }
-
 			if (!bAllowRandom && HasRandomNode(Command.RootNode.Get()))
 			{
 				bOutSkippedRandom = true;
 				continue;
 			}
 
+			InOutPaired.SetNum(OutSnapshot.Commands.Num() - GroupStart, false);
+
+			bool bPaired = false;
+			for (int32 i = GroupStart; i < OutSnapshot.Commands.Num() && !bPaired; i++)
+			{
+				if (InOutPaired[i - GroupStart]) { continue; }
+				const FFieldSystemCommand& Other = OutSnapshot.Commands[i];
+				if (Other.PhysicsType != Command.PhysicsType || !FieldsEqual(Other.RootNode, Command.RootNode)) { continue; }
+				InOutPaired[i - GroupStart] = true;
+				bPaired = true;
+			}
+			if (bPaired) { continue; }
+
 			OutSnapshot.Commands.Add(Command);
+			InOutPaired.Add(true);
 			Added++;
 		}
 		return Added;
 	}
 
-	/** Every buffer of a world physics field a linear vector command can sit in. Does not modify the field. */
-	int32 AppendFieldComponentCommands(const UPhysicsFieldComponent* Field, const int32 DedupStart, const bool bAllowRandom, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom)
+	/**
+	 * Every buffer of a world physics field a linear vector command can sit in. Does not modify the field.
+	 * The buffers mirror each other (last frame and this frame, Chaos and world field), so a command found in several
+	 * of them counts once; equal commands inside one buffer are separate sends (two actors with the same field, say)
+	 * and all count. The snapshot commands at GroupStart or later are treated as one more mirror.
+	 */
+	int32 AppendFieldComponentCommands(const UPhysicsFieldComponent* Field, const int32 GroupStart, const bool bAllowRandom, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom)
 	{
 		int32 Added = 0;
+		TBitArray<> Paired;
+
 		// CPUReadBuffer is the engine's own stable copy of the previous frame's Chaos fields; a live world needs it,
 		// since the write buffer's transient commands are dropped when the field component ticks.
 		for (const EFieldCommandBuffer Buffer : {EFieldCommandBuffer::CPUReadBuffer, EFieldCommandBuffer::CPUWriteBuffer, EFieldCommandBuffer::GPUFieldBuffer})
 		{
-			Added += AppendLinearCommands(Field->TransientCommands[static_cast<int32>(Buffer)], DedupStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
-			Added += AppendLinearCommands(Field->PersistentCommands[static_cast<int32>(Buffer)], DedupStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
+			Paired.Reset();
+			Added += AppendLinearCommands(Field->TransientCommands[static_cast<int32>(Buffer)], GroupStart, bAllowRandom, Paired, OutSnapshot, bOutSkippedRandom);
+			Added += AppendLinearCommands(Field->PersistentCommands[static_cast<int32>(Buffer)], GroupStart, bAllowRandom, Paired, OutSnapshot, bOutSkippedRandom);
 		}
-		Added += AppendLinearCommands(Field->ConstructionCommands[static_cast<int32>(EFieldCommandBuffer::GPUDebugBuffer)], DedupStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
+
+		Paired.Reset();
+		Added += AppendLinearCommands(Field->ConstructionCommands[static_cast<int32>(EFieldCommandBuffer::GPUDebugBuffer)], GroupStart, bAllowRandom, Paired, OutSnapshot, bOutSkippedRandom);
 		return Added;
 	}
 
