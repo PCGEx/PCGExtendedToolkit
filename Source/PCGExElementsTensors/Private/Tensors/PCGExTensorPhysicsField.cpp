@@ -137,6 +137,72 @@ namespace PCGExTensorPhysicsField
 		}
 	};
 
+	/**
+	 * Copies the Linear Force and Linear Velocity vector commands of Recorded into the snapshot. A command equal to one
+	 * already in the snapshot at DedupStart or later is skipped. Returns how many were added.
+	 */
+	int32 AppendLinearCommands(const TArray<FFieldSystemCommand>& Recorded, const int32 DedupStart, const bool bAllowRandom, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom)
+	{
+		int32 Added = 0;
+		for (const FFieldSystemCommand& Command : Recorded)
+		{
+			// Scalar and integer fields (strain, dynamic state, ...) and angular targets are not flow directions.
+			if (!Command.RootNode.IsValid() || Command.RootNode->Type() != FFieldNodeBase::EField_FVector || !IsLinearTarget(Command.PhysicsType)) { continue; }
+
+			// A field sent again (every tick, or to both the Chaos and world buffers) counts once.
+			bool bDuplicate = false;
+			for (int32 i = DedupStart; i < OutSnapshot.Commands.Num() && !bDuplicate; i++)
+			{
+				const FFieldSystemCommand& Other = OutSnapshot.Commands[i];
+				bDuplicate = Other.PhysicsType == Command.PhysicsType && FieldsEqual(Other.RootNode, Command.RootNode);
+			}
+			if (bDuplicate) { continue; }
+
+			if (!bAllowRandom && HasRandomNode(Command.RootNode.Get()))
+			{
+				bOutSkippedRandom = true;
+				continue;
+			}
+
+			OutSnapshot.Commands.Add(Command);
+			Added++;
+		}
+		return Added;
+	}
+
+	/** Every buffer of a world physics field a linear vector command can sit in. Does not modify the field. */
+	int32 AppendFieldComponentCommands(const UPhysicsFieldComponent* Field, const int32 DedupStart, const bool bAllowRandom, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom)
+	{
+		int32 Added = 0;
+		// CPUReadBuffer is the engine's own stable copy of the previous frame's Chaos fields; a live world needs it,
+		// since the write buffer's transient commands are dropped when the field component ticks.
+		for (const EFieldCommandBuffer Buffer : {EFieldCommandBuffer::CPUReadBuffer, EFieldCommandBuffer::CPUWriteBuffer, EFieldCommandBuffer::GPUFieldBuffer})
+		{
+			Added += AppendLinearCommands(Field->TransientCommands[static_cast<int32>(Buffer)], DedupStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
+			Added += AppendLinearCommands(Field->PersistentCommands[static_cast<int32>(Buffer)], DedupStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
+		}
+		Added += AppendLinearCommands(Field->ConstructionCommands[static_cast<int32>(EFieldCommandBuffer::GPUDebugBuffer)], DedupStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
+		return Added;
+	}
+
+	/**
+	 * Game thread. Copies the fields currently registered in World's physics field: persistent fields and the ones
+	 * dispatched during the last frame, whichever field system sent them. An editor world that is not playing only
+	 * holds construction fields.
+	 */
+	void CaptureWorldFields(const UWorld* World, const FPCGExTensorPhysicsFieldConfig& Config, FFieldSnapshot& OutSnapshot, TArray<FString>& OutNotes)
+	{
+		check(IsInGameThread());
+		if (!World->PhysicsField) { return; }
+
+		bool bSkippedRandom = false;
+		AppendFieldComponentCommands(World->PhysicsField, 0, Config.bAllowRandomFields, OutSnapshot, bSkippedRandom);
+		if (bSkippedRandom)
+		{
+			OutNotes.Add(TEXT("World Fields: a field containing a Random Vector node was left out; enable Allow Random Fields to sample it."));
+		}
+	}
+
 	/** A private game world that field actors are copied into and played in. Destroyed with the scope. */
 	struct FScratchPlayWorld
 	{
@@ -176,41 +242,7 @@ namespace PCGExTensorPhysicsField
 		/** Moves the linear vector commands recorded since the last clear into the snapshot. Returns how many were new. */
 		int32 TakeRecorded(const int32 ActorStart, const bool bAllowRandom, FFieldSnapshot& OutSnapshot, bool& bOutSkippedRandom) const
 		{
-			int32 Added = 0;
-			auto Take = [&](const TArray<FFieldSystemCommand>& Recorded)
-			{
-				for (const FFieldSystemCommand& Command : Recorded)
-				{
-					// Scalar and integer fields (strain, dynamic state, ...) and angular targets are not flow directions.
-					if (!Command.RootNode.IsValid() || Command.RootNode->Type() != FFieldNodeBase::EField_FVector || !IsLinearTarget(Command.PhysicsType)) { continue; }
-
-					// A field sent again (every tick, or to both the Chaos and world buffers) counts once.
-					bool bDuplicate = false;
-					for (int32 i = ActorStart; i < OutSnapshot.Commands.Num() && !bDuplicate; i++)
-					{
-						const FFieldSystemCommand& Other = OutSnapshot.Commands[i];
-						bDuplicate = Other.PhysicsType == Command.PhysicsType && FieldsEqual(Other.RootNode, Command.RootNode);
-					}
-					if (bDuplicate) { continue; }
-
-					if (!bAllowRandom && HasRandomNode(Command.RootNode.Get()))
-					{
-						bOutSkippedRandom = true;
-						continue;
-					}
-
-					OutSnapshot.Commands.Add(Command);
-					Added++;
-				}
-			};
-
-			const UPhysicsFieldComponent* Field = World->PhysicsField;
-			for (const EFieldCommandBuffer Buffer : {EFieldCommandBuffer::CPUWriteBuffer, EFieldCommandBuffer::GPUFieldBuffer})
-			{
-				Take(Field->TransientCommands[static_cast<int32>(Buffer)]);
-				Take(Field->PersistentCommands[static_cast<int32>(Buffer)]);
-			}
-			Take(Field->ConstructionCommands[static_cast<int32>(EFieldCommandBuffer::GPUDebugBuffer)]);
+			const int32 Added = AppendFieldComponentCommands(World->PhysicsField, ActorStart, bAllowRandom, OutSnapshot, bOutSkippedRandom);
 			ClearRecorded();
 			return Added;
 		}
@@ -421,29 +453,37 @@ bool UPCGExTensorPhysicsFieldFactory::CaptureFields(FPCGExContext* InContext)
 		return false;
 	}
 
-	if (Config.ActorReferenceAttribute.IsNone())
-	{
-		PCGE_LOG_C(Error, GraphAndLog, InContext, FTEXT("Actor Reference Attribute is None. Set the attribute on the Field Actors data that holds the actor references."));
-		return false;
-	}
-
 	const UWorld* World = InContext->GetWorld();
 	if (!World)
 	{
-		PCGE_LOG_C(Error, GraphAndLog, InContext, FTEXT("Tensor : Physics Field has no world to resolve the Field Actors references in."));
+		PCGE_LOG_C(Error, GraphAndLog, InContext, FTEXT("Tensor : Physics Field has no world to read fields or resolve the Field Actors references in."));
 		return false;
 	}
-
-	// The fields come only from the actors handed in on the pin. With none, the tensor is valid and gives no samples.
-	TArray<const AActor*> Actors;
-	if (!ReadFieldActors(InContext, World, Config.ActorReferenceAttribute, Actors)) { return false; }
 
 	const TSharedPtr<FFieldSnapshot> NewSnapshot = MakeShared<FFieldSnapshot>();
 	NewSnapshot->EvaluationTime = Config.EvaluationTime;
 	NewSnapshot->MinContribution = Config.MinContribution;
 
 	TArray<FString> Notes;
-	CaptureActorsAtPlay(Actors, Config, *NewSnapshot, Notes);
+
+	const bool bUseWorldFields = Config.Source == EPCGExPhysicsFieldSource::WorldFields || (Config.Source == EPCGExPhysicsFieldSource::Auto && World->IsGameWorld());
+	if (bUseWorldFields)
+	{
+		CaptureWorldFields(World, Config, *NewSnapshot, Notes);
+	}
+	else
+	{
+		if (Config.ActorReferenceAttribute.IsNone())
+		{
+			PCGE_LOG_C(Error, GraphAndLog, InContext, FTEXT("Actor Reference Attribute is None. Set the attribute on the Field Actors data that holds the actor references."));
+			return false;
+		}
+
+		// With no actor on the pin, the tensor is valid and gives no samples.
+		TArray<const AActor*> Actors;
+		if (!ReadFieldActors(InContext, World, Config.ActorReferenceAttribute, Actors)) { return false; }
+		CaptureActorsAtPlay(Actors, Config, *NewSnapshot, Notes);
+	}
 
 	// Diagnostics once per generation, never per probe.
 	for (const FString& Note : Notes) { PCGE_LOG_C(Warning, GraphAndLog, InContext, FText::FromString(Note)); }
@@ -461,6 +501,7 @@ PCGEX_TENSOR_BOILERPLATE(
 	NewFactory->Config.PotencyValue.Input = EPCGExInputValueType::Constant;
 	NewFactory->Config.WeightValue.Constant = 1;
 	NewFactory->Config.WeightValue.Input = EPCGExInputValueType::Constant;
+	NewFactory->Config.Source = Source;
 	NewFactory->Config.ActorReferenceAttribute = ActorReferenceAttribute;
 	NewFactory->Config.bNormalize = bNormalize;
 	NewFactory->Config.NormalizedLength = NormalizedLength;
@@ -477,7 +518,10 @@ PCGEX_TENSOR_BOILERPLATE(
 TArray<FPCGPinProperties> UPCGExCreateTensorPhysicsFieldSettings::InputPinProperties() const
 {
 	TArray<FPCGPinProperties> PinProperties = Super::InputPinProperties();
-	PCGEX_PIN_ANY(PCGExTensorPhysicsField::SourceFieldActorsLabel, "Field system actors to sample: points or attribute sets with one actor reference per entry, in the Actor Reference Attribute. The only source of field actors; the node does not search the world.", Required)
+	if (Source != EPCGExPhysicsFieldSource::WorldFields)
+	{
+		PCGEX_PIN_ANY(PCGExTensorPhysicsField::SourceFieldActorsLabel, "Field system actors to sample: points or attribute sets with one actor reference per entry, in the Actor Reference Attribute. The node does not search the world for actors.", Required)
+	}
 	return PinProperties;
 }
 
