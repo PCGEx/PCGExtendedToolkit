@@ -30,6 +30,7 @@
 #include "Details/Collections/PCGExPCGDataAssetCollectionActions.h"
 #include "Details/Collections/PCGExSelectorClosestMatchAxisCustomization.h"
 #include "Details/Collections/PCGExSelectorRangeAxisCustomization.h"
+#include "Details/Collections/PCGExSelectorRuleCustomization.h"
 #include "Details/Collections/PCGExSkinnedMeshCollectionActions.h"
 #include "Details/Collections/PCGExSmartCullingSettingsCustomization.h"
 #include "Details/Properties/PCGExCollectionEntryPickerWidget.h"
@@ -85,6 +86,7 @@ void FPCGExCollectionsEditorModule::StartupModule()
 	PCGEX_REGISTER_CUSTO("PCGExAssetGrammarDetails", FPCGExAssetGrammarCustomization)
 	PCGEX_REGISTER_CUSTO("PCGExSelectorRangeAxis", FPCGExSelectorRangeAxisCustomization)
 	PCGEX_REGISTER_CUSTO("PCGExSelectorClosestMatchAxis", FPCGExSelectorClosestMatchAxisCustomization)
+	PCGEX_REGISTER_CUSTO("PCGExSelectorRule", FPCGExSelectorRuleCustomization)
 	PCGEX_REGISTER_CUSTO("PCGExSmartCullingSettings", FPCGExSmartCullingSettingsCustomization)
 
 #define PCGEX_REGISTER_ENTRY_CUSTOMIZATION(_CLASS, _NAME)\
