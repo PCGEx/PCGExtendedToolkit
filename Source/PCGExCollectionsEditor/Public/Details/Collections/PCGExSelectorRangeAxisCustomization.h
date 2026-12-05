@@ -5,6 +5,8 @@
 
 #include "IPropertyTypeCustomization.h"
 
+class SWidget;
+
 /**
  * Compact layout for FPCGExSelectorRangeAxis.
  *
@@ -20,6 +22,13 @@ class FPCGExSelectorRangeAxisCustomization : public IPropertyTypeCustomization
 {
 public:
 	static TSharedRef<IPropertyTypeCustomization> MakeInstance();
+
+	/** Property-name fields a range source implies: "min: [..] max: [..]" for XX, "min:max [..]" for XY. Shared with the Rule-Based rule row. */
+	static TSharedRef<SWidget> MakeRangeFields(
+		const TSharedPtr<IPropertyHandle>& SourceModeHandle,
+		const TSharedPtr<IPropertyHandle>& MinNameHandle,
+		const TSharedPtr<IPropertyHandle>& MaxNameHandle,
+		const TSharedPtr<IPropertyHandle>& RangeNameHandle);
 
 	virtual void CustomizeHeader(
 		TSharedRef<IPropertyHandle> PropertyHandle,
