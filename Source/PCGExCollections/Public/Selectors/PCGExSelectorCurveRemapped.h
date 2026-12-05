@@ -5,10 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "Details/PCGExInputShorthandsDetails.h"
-#include "Selectors/PCGExEntryPickerOperation.h"
 #include "Selectors/PCGExSelectorFactoryProvider.h"
-#include "Selectors/PCGExSelectorHelpers.h"
-#include "Selectors/PCGExSelectorSharedData.h"
 #include "Utils/PCGExCurveLookup.h"
 
 #include "PCGExSelectorCurveRemapped.generated.h"
@@ -41,66 +38,8 @@ struct PCGEXCOLLECTIONS_API FPCGExSelectorCurveRemappedConfig
 };
 
 /**
- * Collection-derived state for Curve-Remapped Weight: one baked curve lookup per entry that
- * resolves the configured Float Curve property (entry override first, collection default
- * second). Entries without the property are excluded. Built once per (Factory, Category).
- */
-class FPCGExCurveRemappedSharedData : public PCGExCollections::FSelectorSharedData
-{
-public:
-	TArray<PCGExFloatLUT> EntryLookups; // parallel to Target->Entries; null where unresolved
-	TArray<double> EntryWeights;        // (Weight + 1), parallel to Target->Entries
-	TArray<int32> ValidEntryIndices;    // entries with a resolved curve
-};
-
-/**
- * Per-scope scratch for Curve-Remapped picks: reusable effective-weight buffer.
- */
-class FPCGExCurveRemappedScratch : public FPCGExPickerScratchBase
-{
-public:
-	TArray<double, TInlineAllocator<32>> EffectiveWeights;
-};
-
-/**
- * Curve-remapped weighted pick: per-point t drives each entry's weight through that entry's
- * authored response curve -- weight_i(t) = max(0, Curve_i(t)) [* Weight_i]. Entries whose
- * curve evaluates to <= 0 at t drop out of the pool entirely, so curves double as
- * range gates (altitude bands, moisture ranges, wear gradients...).
- */
-class PCGEXCOLLECTIONS_API FPCGExEntryCurveRemappedPickerOp : public PCGExCollections::Selectors::TTypedSharedPickerOpBase<FPCGExCurveRemappedSharedData>
-{
-public:
-	// Copied from factory before PrepareForData.
-	bool bMultiplyByEntryWeight = true;
-	FPCGExInputShorthandSelectorDouble TimeSource;
-
-	TSharedPtr<PCGExDetails::TSettingValue<double>> TimeGetter;
-
-	virtual TSharedPtr<FPCGExPickerScratchBase> CreateScratchForScope(int32 MaxPointsInScope) const override;
-	virtual int32 Pick(int32 PointIndex, int32 Seed, FPCGExPickerScratchBase* Scratch = nullptr) const override;
-	virtual int32 PickFiltered(int32 PointIndex, int32 Seed, const FPCGExPickAvailability& InAvailability, FPCGExPickerScratchBase* Scratch = nullptr) const override;
-
-protected:
-	// Constant-t fast path, resolved in OnInitForData: the whole effective-weight table is
-	// point-invariant, so precompute the cumulative once and reduce Pick to a single roll.
-	bool bConstantTime = false;
-	double ConstantTotalWeight = 0.0;
-	TArray<double> ConstantCumulative; // parallel to ValidEntryIndices
-
-	virtual void OnSharedDataMissing(FPCGExContext* InContext) const override;
-	virtual bool OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade) override;
-
-	/** weight_i(t) for the ValidEntryIndices[LocalIdx] entry. */
-	FORCEINLINE double EffectiveWeight(const int32 EntryIndex, const double Time) const
-	{
-		const double Response = FMath::Max(0.0, Shared->EntryLookups[EntryIndex]->Eval(Time));
-		return bMultiplyByEntryWeight ? Response * Shared->EntryWeights[EntryIndex] : Response;
-	}
-};
-
-/**
  * Factory data for Curve-Remapped Weight selection.
+ * Runs as a Selector : Rule-Based selection: one Curve rule under the Random pick.
  */
 UCLASS(BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Data")
 class PCGEXCOLLECTIONS_API UPCGExSelectorCurveRemappedFactoryData : public UPCGExSelectorFactoryData

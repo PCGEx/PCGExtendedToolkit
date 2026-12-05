@@ -13,7 +13,7 @@
 #include "Selectors/PCGExEntryPickerOperation.h"
 #include "Selectors/PCGExSelectorFactoryProvider.h"
 #include "Selectors/PCGExSelectorHelpers.h"
-#include "Selectors/PCGExSelectorRangeBased.h"
+#include "Selectors/PCGExSelectorRangeTypes.h"
 #include "Selectors/PCGExSelectorSharedData.h"
 #include "Utils/PCGExCompare.h"
 #include "Utils/PCGExCurveLookup.h"
@@ -56,7 +56,7 @@ UENUM()
 enum class EPCGExSelectorRuleWeightSource : uint8
 {
 	EntryWeight = 0 UMETA(DisplayName = "Entry Weight", ToolTip="The entry's authored Weight, plus one, as every selector counts it."),
-	Property    = 1 UMETA(DisplayName = "Property", ToolTip="A numeric collection property. Negative values count as 0."),
+	Property    = 1 UMETA(DisplayName = "Property", ToolTip="A numeric collection property. An entry at or below 0 is left out, like an entry without the property."),
 	Uniform     = 2 UMETA(DisplayName = "Uniform", ToolTip="Every entry weighs the same."),
 };
 
@@ -97,7 +97,8 @@ struct PCGEXCOLLECTIONS_API FPCGExSelectorRule
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Type == EPCGExSelectorRuleType::Compare || Type == EPCGExSelectorRuleType::Nearest", EditConditionHides))
 	FPCGAttributePropertyInputSelector Attribute;
 
-	/** Reads as: attribute, comparison, property. Vectors compare by length; ~= on names and strings compares lengths. */
+	/** Reads as: attribute, comparison, property. Ordered comparisons on vectors compare lengths; ~= on names and
+	 *  strings compares lengths. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Type == EPCGExSelectorRuleType::Compare", EditConditionHides))
 	EPCGExComparison Comparison = EPCGExComparison::StrictlyEqual;
 
@@ -125,8 +126,9 @@ struct PCGEXCOLLECTIONS_API FPCGExSelectorRuleBasedConfig
 	{
 	}
 
-	/** An entry must pass every rule. Order matters to a Nearest rule under Random and Narrowest: it only sees what the rules above left. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, TitleProperty="{Type} : {PropertyName}"))
+	/** An entry must pass every rule. Order matters to a Nearest rule under Random and Narrowest: it only sees what
+	 *  the rules above it left. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
 	TArray<FPCGExSelectorRule> Rules;
 
 	/** How one entry is chosen among those that pass every rule. */
@@ -145,12 +147,12 @@ struct PCGEXCOLLECTIONS_API FPCGExSelectorRuleBasedConfig
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Pick == EPCGExSelectorRulePick::Nearest && Pool == EPCGExSelectorRulePool::Tolerance", EditConditionHides))
 	FPCGExInputShorthandSelectorDouble Tolerance = FPCGExInputShorthandSelectorDouble(NAME_None, 0.1, false);
 
-	/** Where an entry's draw weight comes from. Read by every pick that draws. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Pick != EPCGExSelectorRulePick::First", EditConditionHides))
+	/** Where an entry's draw weight comes from. Only shown for the picks that draw; the others never read it. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Pick == EPCGExSelectorRulePick::Random || Pick == EPCGExSelectorRulePick::Narrowest || (Pick == EPCGExSelectorRulePick::Nearest && Pool != EPCGExSelectorRulePool::Best)", EditConditionHides))
 	EPCGExSelectorRuleWeightSource WeightSource = EPCGExSelectorRuleWeightSource::EntryWeight;
 
 	/** Numeric collection property supplying each entry's draw weight. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, DisplayName=" └─ Weight Property", EditCondition="Pick != EPCGExSelectorRulePick::First && WeightSource == EPCGExSelectorRuleWeightSource::Property", EditConditionHides))
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, DisplayName=" └─ Weight Property", EditCondition="WeightSource == EPCGExSelectorRuleWeightSource::Property && (Pick == EPCGExSelectorRulePick::Random || Pick == EPCGExSelectorRulePick::Narrowest || (Pick == EPCGExSelectorRulePick::Nearest && Pool != EPCGExSelectorRulePool::Best))", EditConditionHides))
 	FName WeightPropertyName = NAME_None;
 
 	/** How Curve rules evaluate their curves (direct rich-curve eval vs baked lookup table). */
@@ -199,13 +201,13 @@ class FPCGExRuleBasedScratch : public FPCGExPickerScratchBase
 {
 public:
 	using FCandidateArray = TArray<int32, TInlineAllocator<64>>;
+	using FPoolArray = TArray<int32, TInlineAllocator<32>>;
 
 	FCandidateArray Candidates;
 	TArray<double, TInlineAllocator<64>> Scale;     // Curve response per entry, indexed like Target->Entries
 	TArray<double, TInlineAllocator<64>> Distances; // parallel to the candidates being measured
 	TArray<double, TInlineAllocator<64>> Cumulative;
-	TArray<int32, TInlineAllocator<32>> Pool;
-	TArray<TPair<double, int32>, TInlineAllocator<64>> Scored;
+	FPoolArray Pool;
 	TArray<double, TInlineAllocator<32>> KHeap;
 };
 
@@ -240,6 +242,12 @@ public:
 	// Copied from the factory before PrepareForData.
 	FPCGExSelectorRuleBasedConfig Config;
 
+	// What the log calls this selector. The selectors that delegate here set their own name.
+	FString LogLabel = TEXT("Selector : Rule-Based");
+
+	// Whole error logged when no shared data could be built; empty for the Rule-Based wording.
+	FText SharedDataMissingText;
+
 	virtual TSharedPtr<FPCGExPickerScratchBase> CreateScratchForScope(int32 MaxPointsInScope) const override;
 
 	virtual int32 Pick(int32 PointIndex, int32 Seed, FPCGExPickerScratchBase* Scratch = nullptr) const override;
@@ -273,13 +281,37 @@ protected:
 	/** Category-local index of the entry picked among C (never empty), or INDEX_NONE. */
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const = 0;
 
+	/** Whether PickAmong reads the scratch when handed the point-invariant candidates. False lets a scope skip allocating one. */
+	virtual bool PickUsesScratchWhenInvariant() const
+	{
+		return true;
+	}
+
+	/** S.Candidates = Entries, minus the unavailable ones on the quota path. */
+	static void SeedCandidates(TConstArrayView<int32> Entries, const FPCGExPickAvailability* Availability, FPCGExRuleBasedScratch& S);
+
 	bool Gather(int32 PointIndex, const FPCGExPickAvailability* Availability, FPCGExRuleBasedScratch& S, FCandidates& Out) const;
 	int32 Resolve(int32 PointIndex, int32 Seed, const FPCGExPickAvailability* Availability, FPCGExPickerScratchBase* Scratch) const;
+	int32 ResolveWith(int32 PointIndex, int32 Seed, const FPCGExPickAvailability* Availability, FPCGExRuleBasedScratch& S) const;
 
 	FORCEINLINE double DrawWeight(const FCandidates& C, const int32 EntryIndex) const
 	{
 		const double W = Shared->EntryWeights[EntryIndex];
 		return C.Scale ? W * C.Scale[EntryIndex] : W;
+	}
+
+	/** Running totals of the entries' draw weights into OutCumulative (parallel to Entries); returns the total. */
+	template <typename ArrayType>
+	double AccumulateWeights(TConstArrayView<int32> Entries, const FCandidates& C, ArrayType& OutCumulative) const
+	{
+		OutCumulative.Reset();
+		double TotalWeight = 0.0;
+		for (const int32 EntryIndex : Entries)
+		{
+			TotalWeight += DrawWeight(C, EntryIndex);
+			OutCumulative.Add(TotalWeight);
+		}
+		return TotalWeight;
 	}
 
 	/** Weighted draw over an ordered list of entries. Returns a category-local index, or INDEX_NONE when nothing weighs. */
@@ -290,6 +322,11 @@ protected:
 class FPCGExEntryRuleFirstPickerOp : public FPCGExEntryRuleBasedPickerOpBase
 {
 protected:
+	virtual bool PickUsesScratchWhenInvariant() const override
+	{
+		return false;
+	}
+
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const override;
 };
 
@@ -301,6 +338,11 @@ protected:
 	TArray<double> InvariantCumulative;
 	double InvariantTotalWeight = 0.0;
 
+	virtual bool PickUsesScratchWhenInvariant() const override
+	{
+		return false;
+	}
+
 	virtual bool OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade) override;
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const override;
 };
@@ -309,15 +351,41 @@ protected:
 class FPCGExEntryRuleNarrowestPickerOp : public FPCGExEntryRuleBasedPickerOpBase
 {
 protected:
+	// The narrowest bucket of InvariantCandidates and its total weight: an invariant pick is a single roll.
+	FPCGExRuleBasedScratch::FPoolArray InvariantBucket;
+	double InvariantBucketWeight = 0.0;
+
+	virtual bool PickUsesScratchWhenInvariant() const override
+	{
+		return false;
+	}
+
+	virtual bool OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade) override;
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const override;
+
+	/** The candidates whose volume ties with the smallest one, in category order. Never empty for a non-empty input. */
+	void GatherNarrowest(TConstArrayView<int32> Candidates, FPCGExRuleBasedScratch::FPoolArray& OutBucket) const;
+
+	double BucketWeight(TConstArrayView<int32> Bucket, const FCandidates& C) const;
+
+	/** Weighted draw in a bucket; its first entry when it holds a single one or weighs nothing. */
+	int32 DrawFromBucket(TConstArrayView<int32> Bucket, double TotalWeight, const FCandidates& C, int32 Seed) const;
 };
 
 /** Candidate at the smallest summed distance; the first one on a tie. Base of the pooled variants. */
 class FPCGExEntryRuleNearestPickerOp : public FPCGExEntryRuleBasedPickerOpBase
 {
 protected:
+	// Per-point size of the pool; only the pooled variants init and read it.
+	TSharedPtr<PCGExDetails::TSettingValue<double>> PoolSizeGetter;
+
+	bool InitPoolSize(const FPCGExInputShorthandSelectorDouble& PoolSize, const TSharedRef<PCGExData::FFacade>& InDataFacade);
+
 	/** Fill S.Distances (parallel to C.Indices) with every candidate's summed distance. */
 	void Score(int32 PointIndex, const FCandidates& C, FPCGExRuleBasedScratch& S) const;
+
+	/** Weighted draw among the candidates whose scored distance is at most Cutoff. */
+	int32 DrawWithin(double Cutoff, const FCandidates& C, int32 Seed, FPCGExRuleBasedScratch& S) const;
 
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const override;
 };
@@ -326,8 +394,6 @@ protected:
 class FPCGExEntryRuleNearestTopKPickerOp : public FPCGExEntryRuleNearestPickerOp
 {
 protected:
-	TSharedPtr<PCGExDetails::TSettingValue<double>> PoolSizeGetter;
-
 	virtual bool OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade) override;
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const override;
 };
@@ -336,11 +402,24 @@ protected:
 class FPCGExEntryRuleNearestTolerancePickerOp : public FPCGExEntryRuleNearestPickerOp
 {
 protected:
-	TSharedPtr<PCGExDetails::TSettingValue<double>> PoolSizeGetter;
-
 	virtual bool OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade) override;
 	virtual int32 PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const override;
 };
+
+namespace PCGExSelectorRuleBased
+{
+	/**
+	 * The picker operation a config asks for, Config already copied in. Null (and an error, when InContext is set)
+	 * when Pick or Pool holds a value this build doesn't know.
+	 */
+	TSharedPtr<FPCGExEntryRuleBasedPickerOpBase> CreateOperation(const FPCGExSelectorRuleBasedConfig& Config, FPCGExContext* InContext);
+
+	/** Collection-derived state of a config for one category. Null when the config leaves nothing to pick there. */
+	TSharedPtr<PCGExCollections::FSelectorSharedData> BuildSharedData(
+		const FPCGExSelectorRuleBasedConfig& Config,
+		const UPCGExAssetCollection* Collection,
+		const PCGExAssetCollection::FCategory* Target);
+}
 
 #pragma endregion
 
@@ -359,7 +438,6 @@ public:
 	UPROPERTY()
 	FPCGExSelectorRuleBasedConfig Config;
 
-	/** Returns null (the consumer reports a failed selector) when Pick or Pool holds a value this build doesn't know. */
 	virtual TSharedPtr<FPCGExEntryPickerOperation> CreateEntryOperation(FPCGExContext* InContext) const override;
 
 	virtual TSharedPtr<PCGExCollections::FSelectorSharedData> BuildSharedData(

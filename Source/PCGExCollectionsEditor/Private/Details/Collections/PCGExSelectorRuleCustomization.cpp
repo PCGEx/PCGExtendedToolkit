@@ -10,12 +10,12 @@
 #include "PropertyHandle.h"
 #include "Data/PCGExDataCommon.h"
 #include "Details/Collections/PCGExCollectionEditorSlateUtils.h"
+#include "Details/Collections/PCGExSelectorRangeAxisCustomization.h"
 #include "Details/Enums/PCGExInlineEnumCustomization.h"
 #include "Selectors/PCGExSelectorRuleBased.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/Layout/SBox.h"
-#include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/Text/STextBlock.h"
 
 using PCGExCollectionEditorSlateUtils::MakeSmallLabel;
@@ -163,13 +163,36 @@ void FPCGExSelectorRuleCustomization::CustomizeHeader(
 			.Text_Lambda(
 				[PropertyHandle]()
 				{
+					// IPropertyHandle::AccessRawData dereferences the property node unchecked, and a row can outlive its node.
+					if (!PropertyHandle->IsValidHandle())
+					{
+						return FText::GetEmpty();
+					}
+
 					TArray<void*> RawData;
 					PropertyHandle->AccessRawData(RawData);
-					if (RawData.Num() == 1 && RawData[0])
+
+					// A multi-selection shows its summary when every selected rule reads the same.
+					FString Summary;
+					bool bHasSummary = false;
+					for (const void* RawRule : RawData)
 					{
-						return FText::FromString(PCGExSelectorRuleCustomization::MakeRuleSummary(*static_cast<const FPCGExSelectorRule*>(RawData[0])));
+						if (!RawRule)
+						{
+							continue;
+						}
+						const FString RuleSummary = PCGExSelectorRuleCustomization::MakeRuleSummary(*static_cast<const FPCGExSelectorRule*>(RawRule));
+						if (!bHasSummary)
+						{
+							Summary = RuleSummary;
+							bHasSummary = true;
+						}
+						else if (!Summary.Equals(RuleSummary, ESearchCase::CaseSensitive))
+						{
+							return INVTEXT("Multiple values");
+						}
 					}
-					return RawData.Num() > 1 ? INVTEXT("Multiple values") : FText::GetEmpty();
+					return FText::FromString(Summary);
 				})
 		];
 }
@@ -196,8 +219,9 @@ void FPCGExSelectorRuleCustomization::CustomizeChildren(
 	const TArray<EPCGExSelectorRuleType> CompareOnly = {EPCGExSelectorRuleType::Compare};
 	const TArray<EPCGExSelectorRuleType> NearestOnly = {EPCGExSelectorRuleType::Nearest};
 
-	// Compare and Nearest. Built on the Attribute row so its value cell can host the selector's own
-	// customized widget (text box + attribute menu), which CreatePropertyValueWidget does not give for a struct.
+	// Compare and Nearest, read left to right as their title: attribute first, then what it is tested against.
+	// Built on the Attribute row because only a property row gives the selector's own customized widget
+	// (text box + attribute menu); CreatePropertyValueWidget does not for a struct.
 	{
 		IDetailPropertyRow& AttributeRow = ChildBuilder.AddProperty(AttributeHandle.ToSharedRef());
 
@@ -209,14 +233,22 @@ void FPCGExSelectorRuleCustomization::CustomizeChildren(
 		AttributeRow.CustomWidget()
 			.NameContent()
 			[
-				MakePropertyField(PropertyNameHandle)
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
+				[
+					MakeSmallLabel(TEXT("Attr:"))
+				]
+				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
+				[
+					SelectorWidget.IsValid() ? SelectorWidget.ToSharedRef() : SNullWidget::NullWidget
+				]
 			]
 			.ValueContent()
 			.MinDesiredWidth(300)
 			[
 				SNew(SHorizontalBox)
 
-				// Compare: the comparison sits before the attribute, as the rule reads (attribute, comparison, property).
+				// Compare: the comparison sits between the attribute and the property, as the rule reads.
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
 				[
 					SNew(SBox)
@@ -227,15 +259,11 @@ void FPCGExSelectorRuleCustomization::CustomizeChildren(
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
 				[
-					SNew(SBox)
-					.Visibility(VisibleFor(TypeHandle, NearestOnly))
-					[
-						MakeSmallLabel(TEXT("Attr:"))
-					]
+					MakeSmallLabel(TEXT("Prop:"))
 				]
 				+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
 				[
-					SelectorWidget.IsValid() ? SelectorWidget.ToSharedRef() : SNullWidget::NullWidget
+					PropertyNameHandle->CreatePropertyValueWidget()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0, 1, 0)
 				[
@@ -278,7 +306,7 @@ void FPCGExSelectorRuleCustomization::CustomizeChildren(
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				PCGExEnumCustomization::CreateCycleButton(RangeSourceHandle, TEXT("EPCGExRangeSourceMode"))
+				PCGExEnumCustomization::CreateCycleButton(RangeSourceHandle, StaticEnum<EPCGExRangeSourceMode>())
 			]
 		]
 		.ValueContent()
@@ -286,61 +314,15 @@ void FPCGExSelectorRuleCustomization::CustomizeChildren(
 		[
 			SNew(SHorizontalBox)
 
-			// SWidgetSwitcher (rather than sibling slots with toggled visibility) keeps the inactive variant from claiming FillWidth.
+			// One property name serves both sources: the start of an XX range, or the whole XY range.
 			+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
 			[
-				SNew(SWidgetSwitcher)
-				.WidgetIndex_Lambda(
-					[RangeSourceHandle]()
-					{
-						uint8 RawValue = 0;
-						if (RangeSourceHandle.IsValid() && RangeSourceHandle->GetValue(RawValue) == FPropertyAccess::Success)
-						{
-							return static_cast<EPCGExRangeSourceMode>(RawValue) == EPCGExRangeSourceMode::Vector2 ? 1 : 0;
-						}
-						return 0;
-					})
-
-				// Slot 0 -- XX: "min:[PropertyName] max:[MaxPropertyName]"
-				+ SWidgetSwitcher::Slot()
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MakeSmallLabel(TEXT("min:"))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
-					[
-						PropertyNameHandle->CreatePropertyValueWidget()
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0, 1, 0)
-					[
-						MakeSmallLabel(TEXT("max:"))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MaxPropertyNameHandle->CreatePropertyValueWidget()
-					]
-				]
-
-				// Slot 1 -- XY: "min:max [PropertyName]"
-				+ SWidgetSwitcher::Slot()
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MakeSmallLabel(TEXT("min:max"))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
-					[
-						PropertyNameHandle->CreatePropertyValueWidget()
-					]
-				]
+				FPCGExSelectorRangeAxisCustomization::MakeRangeFields(RangeSourceHandle, PropertyNameHandle, MaxPropertyNameHandle, PropertyNameHandle)
 			]
 
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6, 0, 0, 0)
 			[
-				PCGExEnumCustomization::CreateCycleButton(BoundaryHandle, TEXT("EPCGExRangeBoundaryMode"))
+				PCGExEnumCustomization::CreateCycleButton(BoundaryHandle, StaticEnum<EPCGExRangeBoundaryMode>())
 			]
 		];
 

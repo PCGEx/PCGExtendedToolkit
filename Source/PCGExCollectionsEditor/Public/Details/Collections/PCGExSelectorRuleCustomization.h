@@ -10,7 +10,7 @@
  *
  * Header row:
  *   NameContent  : the rule Type, in place of the array index
- *   ValueContent : the property the rule reads
+ *   ValueContent : a one-line reading of the rule (e.g. "EdgeCount == NumSockets")
  *
  * Children: one row holding what the rule's type reads (Compare and Nearest share theirs, built around
  * the attribute selector), then the Value shorthand for Range and Curve rules.

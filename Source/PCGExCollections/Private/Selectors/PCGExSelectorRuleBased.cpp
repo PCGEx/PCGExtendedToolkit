@@ -12,19 +12,27 @@
 #include "Data/PCGExData.h"
 #include "Details/PCGExSettingsDetails.h"
 #include "Helpers/PCGExMetaHelpers.h"
-#include "Selectors/PCGExSelectorClosestMatch.h"
+#include "Helpers/PCGExMetaHelpersMacros.h"
+#include "Selectors/PCGExSelectorDistance.h"
 #include "Selectors/PCGExSelectorHelpers.h"
+#include "Selectors/PCGExSelectorPropertyHelpers.h"
 #include "Templates/Greater.h"
 
 namespace PCGExSelectorRuleBased
 {
-	// Same relative tie tolerance as Range-Based's Narrowest Wins: widths and distances span many orders of magnitude.
-	constexpr double TieRelEpsilon = 1e-9;
-	constexpr double TieAbsFloor = 1e-12;
-
-	FORCEINLINE double TieTolerance(const double Smallest)
+	/** Whether the pick draws by weight. The others must not let the weight source cost an entry its place. */
+	bool PickReadsWeights(const FPCGExSelectorRuleBasedConfig& Config)
 	{
-		return FMath::Max(Smallest * TieRelEpsilon, TieAbsFloor);
+		switch (Config.Pick)
+		{
+		case EPCGExSelectorRulePick::Random:
+		case EPCGExSelectorRulePick::Narrowest:
+			return true;
+		case EPCGExSelectorRulePick::Nearest:
+			return Config.Pool != EPCGExSelectorRulePool::Best;
+		default:
+			return false;
+		}
 	}
 
 	/** Keep the candidates Keep(EntryIndex) accepts, in place and in order. */
@@ -74,18 +82,6 @@ namespace PCGExSelectorRuleBased
 		TArray<PCGExFloatLUT> Lookups;
 	};
 
-	/** Declared metadata type of a collection property, Unknown when the schema has none by that name. */
-	EPCGMetadataTypes ResolvePropertyType(const UPCGExAssetCollection* Collection, const FName PropertyName)
-	{
-		if (PropertyName.IsNone())
-		{
-			return EPCGMetadataTypes::Unknown;
-		}
-		const FInstancedStruct* PropStruct = Collection->CollectionProperties.GetPropertyByName(PropertyName);
-		const FPCGExProperty* Base = PropStruct ? PropStruct->GetPtr<FPCGExProperty>() : nullptr;
-		return Base ? Base->GetOutputType() : EPCGMetadataTypes::Unknown;
-	}
-
 	template <typename T>
 	TSharedPtr<FPCGExSelectorRuleColumn> BuildValueColumnT(
 		const UPCGExAssetCollection* Collection,
@@ -98,7 +94,7 @@ namespace PCGExSelectorRuleBased
 		Column->Values.SetNum(N);
 		Column->EntryResolved.Init(false, N);
 
-		constexpr bool bTypeIsNormalizable = PCGExClosestMatch::IsNormalizable<T>();
+		constexpr bool bTypeIsNormalizable = PCGExSelectorDistance::IsNormalizable<T>();
 		const bool bTrackRange = bTypeIsNormalizable && Rule.Type == EPCGExSelectorRuleType::Nearest && Rule.bNormalize;
 		bool bFirstResolved = true;
 
@@ -146,12 +142,12 @@ namespace PCGExSelectorRuleBased
 		const PCGExAssetCollection::FCategory* Target,
 		const FPCGExSelectorRule& Rule)
 	{
-		const EPCGMetadataTypes Type = ResolvePropertyType(Collection, Rule.PropertyName);
+		const EPCGMetadataTypes Type = PCGExCollections::Selectors::ResolvePropertyType(Collection, Rule.PropertyName);
 		const bool bNeedsDistance = Rule.Type == EPCGExSelectorRuleType::Nearest;
 		TSharedPtr<FPCGExSelectorRuleColumn> Column;
 
 #define PCGEX_RULE_BUILD_COLUMN(_TYPE, _NAME) \
-		if (!bNeedsDistance || PCGExClosestMatch::IsSupported<_TYPE>()) { Column = BuildValueColumnT<_TYPE>(Collection, Target, Rule); }
+		if (!bNeedsDistance || PCGExSelectorDistance::IsSupported<_TYPE>()) { Column = BuildValueColumnT<_TYPE>(Collection, Target, Rule); }
 
 		PCGEX_EXECUTEWITHRIGHTTYPE(Type, PCGEX_RULE_BUILD_COLUMN)
 #undef PCGEX_RULE_BUILD_COLUMN
@@ -159,7 +155,6 @@ namespace PCGExSelectorRuleBased
 		return Column;
 	}
 
-	/** Null when RangeSource holds a value this build doesn't know. */
 	TSharedPtr<FPCGExSelectorRuleColumn> BuildRangeColumn(
 		const UPCGExAssetCollection* Collection,
 		const PCGExAssetCollection::FCategory* Target,
@@ -180,37 +175,14 @@ namespace PCGExSelectorRuleBased
 				continue;
 			}
 
-			bool bResolved = false;
-			double Min = 0.0;
-			double Max = 0.0;
-			switch (Rule.RangeSource)
-			{
-			case EPCGExRangeSourceMode::TwoNumerics:
-				bResolved = Entry->TryGetPropertyValue<double>(Collection, Rule.PropertyName, Min)
-					&& Entry->TryGetPropertyValue<double>(Collection, Rule.MaxPropertyName, Max);
-				break;
-			case EPCGExRangeSourceMode::Vector2:
-			{
-				FVector2D XY = FVector2D::ZeroVector;
-				bResolved = Entry->TryGetPropertyValue<FVector2D>(Collection, Rule.PropertyName, XY);
-				Min = XY.X;
-				Max = XY.Y;
-				break;
-			}
-			default:
-				return nullptr;
-			}
-			if (!bResolved)
+			// One property name serves both sources: the start of an XX range, or the whole XY range.
+			if (!PCGExCollections::Selectors::ResolveEntryRange(
+				Entry, Collection, Rule.RangeSource, Rule.PropertyName, Rule.MaxPropertyName, Rule.PropertyName,
+				Column->Mins[i], Column->Maxs[i]))
 			{
 				continue;
 			}
 
-			if (Min > Max)
-			{
-				Swap(Min, Max);
-			}
-			Column->Mins[i] = Min;
-			Column->Maxs[i] = Max;
 			Column->EntryResolved[i] = true;
 			++Column->ResolvedCount;
 		}
@@ -237,15 +209,8 @@ namespace PCGExSelectorRuleBased
 				continue;
 			}
 
-			// FRuntimeFloatCurve is inline data: no asset loading, safe to bake from any thread.
-			const FPCGExProperty_FloatCurve* CurveProp = Entry->GetResolvedProperty<FPCGExProperty_FloatCurve>(Collection, Rule.PropertyName);
-			if (!CurveProp)
-			{
-				continue;
-			}
-
-			PCGExFloatLUT Lookup = CurveLookup.MakeFloatLookup(CurveProp->Value);
-			if (!Lookup || !Lookup->IsValid())
+			PCGExFloatLUT Lookup = PCGExCollections::Selectors::MakeEntryCurveLookup(Entry, Collection, Rule.PropertyName, CurveLookup);
+			if (!Lookup)
 			{
 				continue;
 			}
@@ -362,7 +327,8 @@ namespace PCGExSelectorRuleBased
 
 		virtual void Filter(const int32 PointIndex, FPCGExRuleBasedScratch& S) const override
 		{
-			const T Query = Broadcaster->Read(PointIndex);
+			// By reference: the buffer outlives the pick, and a string query would otherwise be copied per point.
+			const T& Query = Broadcaster->Read(PointIndex);
 			const T* Values = Column->Values.GetData();
 			const EPCGExComparison Method = Comparison;
 			const double Tol = Tolerance;
@@ -388,46 +354,54 @@ namespace PCGExSelectorRuleBased
 		TArray<T> RemappedValues;
 		const T* Values = nullptr;
 
-		FORCEINLINE T ReadQuery(const int32 PointIndex) const
+		// A value for the types that can be remapped, a reference into the buffer for the others (strings, names, paths).
+		FORCEINLINE decltype(auto) ReadQuery(const int32 PointIndex) const
 		{
-			T Query = Broadcaster->Read(PointIndex);
-			if constexpr (PCGExClosestMatch::IsNormalizable<T>())
+			if constexpr (PCGExSelectorDistance::IsNormalizable<T>())
 			{
+				T Query = Broadcaster->Read(PointIndex);
 				if (bRemap)
 				{
 					Query = PCGExTypeOps::FTypeOps<T>::ApplyRemap(Query, PointMin, PointInvRange);
 				}
+				return Query;
 			}
-			return Query;
+			else
+			{
+				return (Broadcaster->Read(PointIndex));
+			}
 		}
 
 		virtual void Accumulate(const int32 PointIndex, TConstArrayView<int32> Candidates, TArrayView<double> InOutDistances) const override
 		{
-			const T Query = ReadQuery(PointIndex);
+			const T& Query = ReadQuery(PointIndex);
 			const double W = Weight;
 			const int32 Num = Candidates.Num();
 			for (int32 j = 0; j < Num; ++j)
 			{
-				InOutDistances[j] += PCGExClosestMatch::Distance<T>(Query, Values[Candidates[j]]) * W;
+				InOutDistances[j] += PCGExSelectorDistance::Distance<T>(Query, Values[Candidates[j]]) * W;
 			}
 		}
 
 		// Narrowing: the candidates as close as the closest one stay. The rule's Weight is not read, it only matters to a sum.
 		virtual void Filter(const int32 PointIndex, FPCGExRuleBasedScratch& S) const override
 		{
-			const T Query = ReadQuery(PointIndex);
+			const T& Query = ReadQuery(PointIndex);
 			const int32 Num = S.Candidates.Num();
 			S.Distances.SetNumUninitialized(Num, EAllowShrinking::No);
 
 			double Best = TNumericLimits<double>::Max();
 			for (int32 j = 0; j < Num; ++j)
 			{
-				const double EntryDistance = PCGExClosestMatch::Distance<T>(Query, Values[S.Candidates[j]]);
+				const double EntryDistance = PCGExSelectorDistance::Distance<T>(Query, Values[S.Candidates[j]]);
 				S.Distances[j] = EntryDistance;
-				Best = FMath::Min(Best, EntryDistance);
+				if (EntryDistance < Best)
+				{
+					Best = EntryDistance;
+				}
 			}
 
-			const double Cutoff = Best + TieTolerance(Best);
+			const double Cutoff = Best + PCGExCollections::Selectors::RelativeTieTolerance(Best);
 			int32 Write = 0;
 			for (int32 j = 0; j < Num; ++j)
 			{
@@ -485,7 +459,7 @@ namespace PCGExSelectorRuleBased
 		const TSharedPtr<TValueColumn<T>> Typed = StaticCastSharedPtr<TValueColumn<T>>(Column);
 
 		// The broadcaster's Min/Max are only read by the remap, and capturing them needs the full (unscoped) read.
-		const bool bWantRemap = Rule.bNormalize && PCGExClosestMatch::IsNormalizable<T>();
+		const bool bWantRemap = Rule.bNormalize && PCGExSelectorDistance::IsNormalizable<T>();
 		TSharedPtr<PCGExData::TBuffer<T>> Broadcaster = Facade->GetBroadcaster<T>(Rule.Attribute, !bWantRemap, bWantRemap, true);
 		if (!Broadcaster.IsValid())
 		{
@@ -493,12 +467,12 @@ namespace PCGExSelectorRuleBased
 		}
 
 		TSharedPtr<TNearestEvaluator<T>> Eval = MakeShared<TNearestEvaluator<T>>();
-		Eval->Weight = FMath::Max(0.0, Rule.Weight);
+		Eval->Weight = Rule.Weight;
 		Eval->Broadcaster = Broadcaster;
 		Eval->Column = Typed;
 		Eval->Values = Typed->Values.GetData();
 
-		if constexpr (PCGExClosestMatch::IsNormalizable<T>())
+		if constexpr (PCGExSelectorDistance::IsNormalizable<T>())
 		{
 			if (bWantRemap && Typed->bHasMinMax)
 			{
@@ -538,7 +512,7 @@ namespace PCGExSelectorRuleBased
 		TSharedPtr<FPCGExSelectorRuleEvaluator> Eval;
 
 #define PCGEX_RULE_BIND_NEAREST(_TYPE, _NAME) \
-		if constexpr (PCGExClosestMatch::IsSupported<_TYPE>()) { Eval = BindNearestT<_TYPE>(Facade, Rule, Column); }
+		if constexpr (PCGExSelectorDistance::IsSupported<_TYPE>()) { Eval = BindNearestT<_TYPE>(Facade, Rule, Column); }
 
 		PCGEX_EXECUTEWITHRIGHTTYPE(Column->ValueType, PCGEX_RULE_BIND_NEAREST)
 #undef PCGEX_RULE_BIND_NEAREST
@@ -553,7 +527,10 @@ namespace PCGExSelectorRuleBased
 
 void FPCGExEntryRuleBasedPickerOpBase::OnSharedDataMissing(FPCGExContext* InContext) const
 {
-	PCGEX_LOG_MISSING_INPUT(InContext, FTEXT("Selector : Rule-Based -- no entry resolved every rule, or a Compare, Range or Curve rule resolved on none. Check the rules' property names and types against the collection."))
+	const FText Message = SharedDataMissingText.IsEmpty()
+		                      ? FText::FromString(LogLabel + TEXT(" -- no entry resolved every rule (and the weight property, when the pick draws by one), or a Compare, Range or Curve rule resolved on none, or none of the Nearest pick's Nearest rules did. Check the property names and types against the collection."))
+		                      : SharedDataMissingText;
+	PCGEX_LOG_MISSING_INPUT(InContext, Message)
 }
 
 bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade)
@@ -561,7 +538,7 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 	const int32 NumRules = Config.Rules.Num();
 	if (NumRules != Shared->Columns.Num())
 	{
-		PCGEX_LOG_MISSING_INPUT(InContext, FTEXT("Selector : Rule-Based -- rule configuration mismatch between op and shared data."))
+		PCGEX_LOG_MISSING_INPUT(InContext, FText::FromString(LogLabel + TEXT(" -- rule configuration mismatch between op and shared data.")))
 		return false;
 	}
 
@@ -580,13 +557,14 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 		bNearestScores = true;
 		break;
 	default:
-		PCGE_LOG_C(Error, GraphAndLog, InContext, FTEXT("Selector : Rule-Based -- unknown Pick value."));
+		PCGE_LOG_C(Error, GraphAndLog, InContext, FText::FromString(LogLabel + TEXT(" -- unknown Pick value.")));
 		return false;
 	}
 
 	Filters.Reset();
 	Scorers.Reset();
 	bHasCurves = false;
+	int32 NumNearestRules = 0;
 
 	for (int32 R = 0; R < NumRules; ++R)
 	{
@@ -596,7 +574,7 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 		// BuildSharedData only ever leaves a Nearest rule without a column.
 		if (!Column.IsValid() && Rule.Type != EPCGExSelectorRuleType::Nearest)
 		{
-			PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(FTEXT("Selector : Rule-Based -- rule {0} has no resolved property data."), FText::AsNumber(R)));
+			PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(FText::FromString(LogLabel + TEXT(" -- rule {0} has no resolved property data.")), FText::AsNumber(R)));
 			return false;
 		}
 
@@ -608,7 +586,7 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 			if (!Eval.IsValid())
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext,
-				           FText::Format(FTEXT("Selector : Rule-Based -- rule {0} could not read attribute '{1}' as the type of property '{2}'."),
+				           FText::Format(FText::FromString(LogLabel + TEXT(" -- rule {0} could not read attribute '{1}' as the type of property '{2}'.")),
 					           FText::AsNumber(R), FText::FromString(PCGExMetaHelpers::GetSelectorDisplayName(Rule.Attribute)), FText::FromName(Rule.PropertyName)));
 				return false;
 			}
@@ -619,7 +597,7 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 		{
 			if (!PCGExSelectorRuleBased::IsKnownBoundary(Rule.Boundary))
 			{
-				PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(FTEXT("Selector : Rule-Based -- rule {0} has an unknown Boundary value."), FText::AsNumber(R)));
+				PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(FText::FromString(LogLabel + TEXT(" -- rule {0} has an unknown Boundary value.")), FText::AsNumber(R)));
 				return false;
 			}
 			const TSharedPtr<PCGExSelectorRuleBased::FRangeEvaluator> Eval = MakeShared<PCGExSelectorRuleBased::FRangeEvaluator>();
@@ -651,10 +629,11 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 			{
 				break;
 			}
+			++NumNearestRules;
 			if (!Column.IsValid())
 			{
 				PCGE_LOG_C(Warning, GraphAndLog, InContext,
-				           FText::Format(FTEXT("Selector : Rule-Based -- rule {0}: no entry holds a property '{1}' a distance can be measured on; this rule will be skipped."),
+				           FText::Format(FText::FromString(LogLabel + TEXT(" -- rule {0}: no entry holds a property '{1}' a distance can be measured on; this rule will be skipped.")),
 					           FText::AsNumber(R), FText::FromName(Rule.PropertyName)));
 				break;
 			}
@@ -662,7 +641,7 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 			if (!Eval.IsValid())
 			{
 				PCGE_LOG_C(Warning, GraphAndLog, InContext,
-				           FText::Format(FTEXT("Selector : Rule-Based -- rule {0} could not read attribute '{1}' as the type of property '{2}'; this rule will be skipped."),
+				           FText::Format(FText::FromString(LogLabel + TEXT(" -- rule {0} could not read attribute '{1}' as the type of property '{2}'; this rule will be skipped.")),
 					           FText::AsNumber(R), FText::FromString(PCGExMetaHelpers::GetSelectorDisplayName(Rule.Attribute)), FText::FromName(Rule.PropertyName)));
 				break;
 			}
@@ -670,9 +649,16 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 			break;
 		}
 		default:
-			PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(FTEXT("Selector : Rule-Based -- rule {0} has an unknown Type value."), FText::AsNumber(R)));
+			PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(FText::FromString(LogLabel + TEXT(" -- rule {0} has an unknown Type value.")), FText::AsNumber(R)));
 			return false;
 		}
+	}
+
+	// Every Nearest rule was skipped: nothing left to measure, and "the first entry" is not what was asked for.
+	if (bNearestScores && NumNearestRules > 0 && Scorers.IsEmpty())
+	{
+		PCGE_LOG_C(Error, GraphAndLog, InContext, FText::FromString(LogLabel + TEXT(" -- none of the Nearest rules could be resolved; the Nearest pick has nothing to measure.")));
+		return false;
 	}
 
 	bInvariantFilters = true;
@@ -713,7 +699,29 @@ bool FPCGExEntryRuleBasedPickerOpBase::OnInitForData(FPCGExContext* InContext, c
 
 TSharedPtr<FPCGExPickerScratchBase> FPCGExEntryRuleBasedPickerOpBase::CreateScratchForScope(int32 MaxPointsInScope) const
 {
+	// Only the quota path would touch it then, and Resolve hands that one a stack scratch.
+	if (bInvariantFilters && !PickUsesScratchWhenInvariant())
+	{
+		return nullptr;
+	}
 	return MakeShared<FPCGExRuleBasedScratch>();
+}
+
+void FPCGExEntryRuleBasedPickerOpBase::SeedCandidates(TConstArrayView<int32> Entries, const FPCGExPickAvailability* Availability, FPCGExRuleBasedScratch& S)
+{
+	S.Candidates.Reset();
+	if (!Availability)
+	{
+		S.Candidates.Append(Entries.GetData(), Entries.Num());
+		return;
+	}
+	for (const int32 EntryIndex : Entries)
+	{
+		if (Availability->IsAvailable(EntryIndex))
+		{
+			S.Candidates.Add(EntryIndex);
+		}
+	}
 }
 
 bool FPCGExEntryRuleBasedPickerOpBase::Gather(const int32 PointIndex, const FPCGExPickAvailability* Availability, FPCGExRuleBasedScratch& S, FCandidates& Out) const
@@ -728,33 +736,12 @@ bool FPCGExEntryRuleBasedPickerOpBase::Gather(const int32 PointIndex, const FPCG
 			return !InvariantCandidates.IsEmpty();
 		}
 
-		S.Candidates.Reset();
-		for (const int32 EntryIndex : InvariantCandidates)
-		{
-			if (Availability->IsAvailable(EntryIndex))
-			{
-				S.Candidates.Add(EntryIndex);
-			}
-		}
+		SeedCandidates(InvariantCandidates, Availability, S);
 		Out.Indices = S.Candidates;
 		return !S.Candidates.IsEmpty();
 	}
 
-	S.Candidates.Reset();
-	if (Availability)
-	{
-		for (const int32 EntryIndex : Shared->ValidEntryIndices)
-		{
-			if (Availability->IsAvailable(EntryIndex))
-			{
-				S.Candidates.Add(EntryIndex);
-			}
-		}
-	}
-	else
-	{
-		S.Candidates.Append(Shared->ValidEntryIndices);
-	}
+	SeedCandidates(Shared->ValidEntryIndices, Availability, S);
 
 	if (bHasCurves)
 	{
@@ -779,9 +766,17 @@ int32 FPCGExEntryRuleBasedPickerOpBase::Resolve(const int32 PointIndex, const in
 {
 	checkSlow(Target && !Target->IsEmpty());
 
-	FPCGExRuleBasedScratch LocalScratch;
-	FPCGExRuleBasedScratch& S = Scratch ? *static_cast<FPCGExRuleBasedScratch*>(Scratch) : LocalScratch;
+	if (Scratch)
+	{
+		return ResolveWith(PointIndex, Seed, Availability, *static_cast<FPCGExRuleBasedScratch*>(Scratch));
+	}
 
+	FPCGExRuleBasedScratch LocalScratch;
+	return ResolveWith(PointIndex, Seed, Availability, LocalScratch);
+}
+
+int32 FPCGExEntryRuleBasedPickerOpBase::ResolveWith(const int32 PointIndex, const int32 Seed, const FPCGExPickAvailability* Availability, FPCGExRuleBasedScratch& S) const
+{
 	FCandidates C;
 	if (!Gather(PointIndex, Availability, S, C))
 	{
@@ -804,14 +799,7 @@ int32 FPCGExEntryRuleBasedPickerOpBase::PickFiltered(int32 PointIndex, int32 See
 
 int32 FPCGExEntryRuleBasedPickerOpBase::DrawAmong(TConstArrayView<int32> Entries, const FCandidates& C, const int32 Seed, FPCGExRuleBasedScratch& S) const
 {
-	S.Cumulative.Reset();
-	double TotalWeight = 0.0;
-	for (const int32 EntryIndex : Entries)
-	{
-		TotalWeight += DrawWeight(C, EntryIndex);
-		S.Cumulative.Add(TotalWeight);
-	}
-
+	const double TotalWeight = AccumulateWeights(Entries, C, S.Cumulative);
 	const int32 k = PCGExRandomHelpers::RollCumulativeWeighted(MakeArrayView(S.Cumulative), TotalWeight, Seed);
 	return k == INDEX_NONE ? INDEX_NONE : Entries[k];
 }
@@ -844,12 +832,7 @@ bool FPCGExEntryRuleRandomPickerOp::OnInitForData(FPCGExContext* InContext, cons
 		FCandidates C;
 		C.Scale = bHasCurves ? InvariantScale.GetData() : nullptr;
 
-		InvariantCumulative.Reserve(InvariantCandidates.Num());
-		for (const int32 EntryIndex : InvariantCandidates)
-		{
-			InvariantTotalWeight += DrawWeight(C, EntryIndex);
-			InvariantCumulative.Add(InvariantTotalWeight);
-		}
+		InvariantTotalWeight = AccumulateWeights(InvariantCandidates, C, InvariantCumulative);
 	}
 
 	return true;
@@ -870,60 +853,114 @@ int32 FPCGExEntryRuleRandomPickerOp::PickAmong(int32 PointIndex, int32 Seed, con
 
 #pragma region FPCGExEntryRuleNarrowestPickerOp
 
-int32 FPCGExEntryRuleNarrowestPickerOp::PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const
+bool FPCGExEntryRuleNarrowestPickerOp::OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade)
+{
+	if (!FPCGExEntryRuleBasedPickerOpBase::OnInitForData(InContext, InDataFacade))
+	{
+		return false;
+	}
+
+	InvariantBucket.Reset();
+	InvariantBucketWeight = 0.0;
+	if (bInvariantFilters && !InvariantCandidates.IsEmpty())
+	{
+		FCandidates C;
+		C.Scale = bHasCurves ? InvariantScale.GetData() : nullptr;
+
+		GatherNarrowest(InvariantCandidates, InvariantBucket);
+		InvariantBucketWeight = BucketWeight(InvariantBucket, C);
+	}
+
+	return true;
+}
+
+void FPCGExEntryRuleNarrowestPickerOp::GatherNarrowest(TConstArrayView<int32> Candidates, FPCGExRuleBasedScratch::FPoolArray& OutBucket) const
 {
 	const TArray<double>& EntryVolumes = Shared->EntryVolumes;
 
 	// Streaming minimum, in category order: a volume narrower than the smallest seen by more than the tolerance
 	// restarts the bucket, one within it joins. The first candidate always starts one, however wide it is.
-	S.Pool.Reset();
+	OutBucket.Reset();
 	double MinVolume = TNumericLimits<double>::Max();
 	double Tolerance = 0.0;
 
-	for (const int32 EntryIndex : C.Indices)
+	for (const int32 EntryIndex : Candidates)
 	{
 		const double Volume = EntryVolumes[EntryIndex];
-		if (S.Pool.IsEmpty() || Volume < MinVolume - Tolerance)
+		if (OutBucket.IsEmpty() || Volume < MinVolume - Tolerance)
 		{
 			MinVolume = Volume;
-			Tolerance = PCGExSelectorRuleBased::TieTolerance(MinVolume);
-			S.Pool.Reset();
-			S.Pool.Add(EntryIndex);
+			Tolerance = PCGExCollections::Selectors::RelativeTieTolerance(MinVolume);
+			OutBucket.Reset();
+			OutBucket.Add(EntryIndex);
 		}
 		else if (FMath::Abs(Volume - MinVolume) <= Tolerance)
 		{
-			S.Pool.Add(EntryIndex);
+			OutBucket.Add(EntryIndex);
 		}
 	}
+}
 
-	if (S.Pool.Num() == 1)
-	{
-		return S.Pool[0];
-	}
-
+double FPCGExEntryRuleNarrowestPickerOp::BucketWeight(TConstArrayView<int32> Bucket, const FCandidates& C) const
+{
 	double TotalWeight = 0.0;
-	for (const int32 EntryIndex : S.Pool)
+	for (const int32 EntryIndex : Bucket)
 	{
 		TotalWeight += DrawWeight(C, EntryIndex);
 	}
-	if (TotalWeight <= 0.0)
+	return TotalWeight;
+}
+
+int32 FPCGExEntryRuleNarrowestPickerOp::DrawFromBucket(TConstArrayView<int32> Bucket, const double TotalWeight, const FCandidates& C, const int32 Seed) const
+{
+	if (Bucket.Num() == 1 || TotalWeight <= 0.0)
 	{
-		return S.Pool[0];
+		return Bucket[0];
 	}
 
 	const int32 k = PCGExRandomHelpers::RollWeightedStreaming(
-		S.Pool.Num(),
-		[this, &C, &S](const int32 LocalIdx)
+		Bucket.Num(),
+		[this, &C, &Bucket](const int32 LocalIdx)
 		{
-			return DrawWeight(C, S.Pool[LocalIdx]);
+			return DrawWeight(C, Bucket[LocalIdx]);
 		},
 		TotalWeight, Seed);
-	return S.Pool[k];
+	return Bucket[k];
+}
+
+int32 FPCGExEntryRuleNarrowestPickerOp::PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const
+{
+	if (C.bInvariant)
+	{
+		return DrawFromBucket(InvariantBucket, InvariantBucketWeight, C, Seed);
+	}
+
+	GatherNarrowest(C.Indices, S.Pool);
+	return DrawFromBucket(S.Pool, BucketWeight(S.Pool, C), C, Seed);
 }
 
 #pragma endregion
 
 #pragma region FPCGExEntryRuleNearestPickerOp
+
+bool FPCGExEntryRuleNearestPickerOp::InitPoolSize(const FPCGExInputShorthandSelectorDouble& PoolSize, const TSharedRef<PCGExData::FFacade>& InDataFacade)
+{
+	return InitSettingValue(PoolSizeGetter, PoolSize.GetValueSetting(), InDataFacade);
+}
+
+int32 FPCGExEntryRuleNearestPickerOp::DrawWithin(const double Cutoff, const FCandidates& C, const int32 Seed, FPCGExRuleBasedScratch& S) const
+{
+	S.Pool.Reset();
+	for (int32 j = 0; j < S.Distances.Num(); ++j)
+	{
+		if (S.Distances[j] <= Cutoff)
+		{
+			S.Pool.Add(C.Indices[j]);
+		}
+	}
+
+	return DrawAmong(S.Pool, C, Seed, S);
+}
 
 void FPCGExEntryRuleNearestPickerOp::Score(const int32 PointIndex, const FCandidates& C, FPCGExRuleBasedScratch& S) const
 {
@@ -961,19 +998,21 @@ int32 FPCGExEntryRuleNearestPickerOp::PickAmong(int32 PointIndex, int32 Seed, co
 
 bool FPCGExEntryRuleNearestTopKPickerOp::OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade)
 {
-	if (!FPCGExEntryRuleBasedPickerOpBase::OnInitForData(InContext, InDataFacade))
-	{
-		return false;
-	}
-	return InitSettingValue(PoolSizeGetter, Config.TopK.GetValueSetting(), InDataFacade);
+	return FPCGExEntryRuleBasedPickerOpBase::OnInitForData(InContext, InDataFacade) && InitPoolSize(Config.TopK, InDataFacade);
 }
 
 int32 FPCGExEntryRuleNearestTopKPickerOp::PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const
 {
-	Score(PointIndex, C, S);
-
 	const int32 N = C.Indices.Num();
 	const int32 K = FMath::Clamp(FMath::RoundToInt(PoolSizeGetter->Read(PointIndex)), 1, N);
+
+	// A pool as large as the candidates is the candidates: no distance decides anything.
+	if (K >= N)
+	{
+		return DrawAmong(C.Indices, C, Seed, S);
+	}
+
+	Score(PointIndex, C, S);
 
 	// Bounded max-heap of the K smallest distances: its root is the K-th smallest, in O(N log K).
 	S.KHeap.Reset();
@@ -992,17 +1031,8 @@ int32 FPCGExEntryRuleNearestTopKPickerOp::PickAmong(int32 PointIndex, int32 Seed
 	}
 
 	// Ties at the K-th distance are kept: which of them made the cut would otherwise be arbitrary.
-	const double Cutoff = S.KHeap.HeapTop() + UE_DOUBLE_KINDA_SMALL_NUMBER;
-	S.Pool.Reset();
-	for (int32 j = 0; j < N; ++j)
-	{
-		if (S.Distances[j] <= Cutoff)
-		{
-			S.Pool.Add(C.Indices[j]);
-		}
-	}
-
-	return DrawAmong(S.Pool, C, Seed, S);
+	const double KthDistance = S.KHeap.HeapTop();
+	return DrawWithin(KthDistance + PCGExCollections::Selectors::RelativeTieTolerance(KthDistance), C, Seed, S);
 }
 
 #pragma endregion
@@ -1011,45 +1041,35 @@ int32 FPCGExEntryRuleNearestTopKPickerOp::PickAmong(int32 PointIndex, int32 Seed
 
 bool FPCGExEntryRuleNearestTolerancePickerOp::OnInitForData(FPCGExContext* InContext, const TSharedRef<PCGExData::FFacade>& InDataFacade)
 {
-	if (!FPCGExEntryRuleBasedPickerOpBase::OnInitForData(InContext, InDataFacade))
-	{
-		return false;
-	}
-	return InitSettingValue(PoolSizeGetter, Config.Tolerance.GetValueSetting(), InDataFacade);
+	return FPCGExEntryRuleBasedPickerOpBase::OnInitForData(InContext, InDataFacade) && InitPoolSize(Config.Tolerance, InDataFacade);
 }
 
 int32 FPCGExEntryRuleNearestTolerancePickerOp::PickAmong(int32 PointIndex, int32 Seed, const FCandidates& C, FPCGExRuleBasedScratch& S) const
 {
 	Score(PointIndex, C, S);
 
-	const int32 N = C.Indices.Num();
 	const double Tolerance = FMath::Max(0.0, PoolSizeGetter->Read(PointIndex));
 
+	// A plain comparison rather than FMath::Min, which lets a NaN distance become the minimum.
 	double BestDistance = TNumericLimits<double>::Max();
-	for (int32 j = 0; j < N; ++j)
+	for (const double EntryDistance : S.Distances)
 	{
-		BestDistance = FMath::Min(BestDistance, S.Distances[j]);
-	}
-
-	// A best distance near 0 (a perfect match) leaves a cutoff near 0: only the perfect ties pool together.
-	const double Cutoff = BestDistance * (1.0 + Tolerance) + UE_DOUBLE_KINDA_SMALL_NUMBER;
-	S.Pool.Reset();
-	for (int32 j = 0; j < N; ++j)
-	{
-		if (S.Distances[j] <= Cutoff)
+		if (EntryDistance < BestDistance)
 		{
-			S.Pool.Add(C.Indices[j]);
+			BestDistance = EntryDistance;
 		}
 	}
 
-	return DrawAmong(S.Pool, C, Seed, S);
+	// A perfect match (0) reaches nothing but its exact ties, whatever the tolerance; the guard keeps 0 * inf out.
+	const double Reach = BestDistance > 0.0 ? BestDistance * (1.0 + Tolerance) : 0.0;
+	return DrawWithin(Reach + PCGExCollections::Selectors::RelativeTieTolerance(BestDistance), C, Seed, S);
 }
 
 #pragma endregion
 
-#pragma region UPCGExSelectorRuleBasedFactoryData
+#pragma region PCGExSelectorRuleBased
 
-TSharedPtr<FPCGExEntryPickerOperation> UPCGExSelectorRuleBasedFactoryData::CreateEntryOperation(FPCGExContext* InContext) const
+TSharedPtr<FPCGExEntryRuleBasedPickerOpBase> PCGExSelectorRuleBased::CreateOperation(const FPCGExSelectorRuleBasedConfig& Config, FPCGExContext* InContext)
 {
 	TSharedPtr<FPCGExEntryRuleBasedPickerOpBase> NewOp;
 
@@ -1097,9 +1117,10 @@ TSharedPtr<FPCGExEntryPickerOperation> UPCGExSelectorRuleBasedFactoryData::Creat
 	return NewOp;
 }
 
-TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactoryData::BuildSharedData(
+TSharedPtr<PCGExCollections::FSelectorSharedData> PCGExSelectorRuleBased::BuildSharedData(
+	const FPCGExSelectorRuleBasedConfig& Config,
 	const UPCGExAssetCollection* Collection,
-	const PCGExAssetCollection::FCategory* Target) const
+	const PCGExAssetCollection::FCategory* Target)
 {
 	if (!Collection || !Target)
 	{
@@ -1117,6 +1138,8 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 	NewShared->Columns.SetNum(NumRules);
 
 	TArray<const PCGExSelectorRuleBased::FRangeColumn*, TInlineAllocator<8>> RangeColumns;
+	int32 NumNearestRules = 0;
+	int32 NumNearestColumns = 0;
 
 	for (int32 R = 0; R < NumRules; ++R)
 	{
@@ -1134,6 +1157,7 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 			{
 				continue;
 			}
+			++NumNearestRules;
 			Column = PCGExSelectorRuleBased::BuildValueColumn(Collection, Target, Rule);
 			break;
 		case EPCGExSelectorRuleType::Range:
@@ -1160,7 +1184,17 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 		{
 			RangeColumns.Add(static_cast<const PCGExSelectorRuleBased::FRangeColumn*>(Column.Get()));
 		}
+		else if (Rule.Type == EPCGExSelectorRuleType::Nearest)
+		{
+			++NumNearestColumns;
+		}
 		NewShared->Columns[R] = Column;
+	}
+
+	// The Nearest pick asked to measure and no rule can: "the first entry" is not an answer to that.
+	if (Config.Pick == EPCGExSelectorRulePick::Nearest && NumNearestRules > 0 && NumNearestColumns == 0)
+	{
+		return nullptr;
 	}
 
 	NewShared->EntryWeights.SetNumZeroed(N);
@@ -1168,6 +1202,7 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 	NewShared->ValidEntryIndices.Reserve(N);
 
 	const double MaxVolume = TNumericLimits<double>::Max();
+	const bool bReadsWeights = PCGExSelectorRuleBased::PickReadsWeights(Config);
 
 	for (int32 i = 0; i < N; ++i)
 	{
@@ -1187,8 +1222,8 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 			}
 		}
 
-		double Weight = 0.0;
-		if (bResolved)
+		double Weight = 1.0;
+		if (bResolved && bReadsWeights)
 		{
 			switch (Config.WeightSource)
 			{
@@ -1196,8 +1231,8 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 				Weight = PCGExCollections::Selectors::EntryEffectiveWeight(Entry);
 				break;
 			case EPCGExSelectorRuleWeightSource::Property:
-				bResolved = Entry->TryGetPropertyValue<double>(Collection, Config.WeightPropertyName, Weight);
-				Weight = FMath::Max(0.0, Weight);
+				// As with the authored Weight, an entry that weighs nothing is not in the pool.
+				bResolved = Entry->TryGetPropertyValue<double>(Collection, Config.WeightPropertyName, Weight) && Weight > 0.0;
 				break;
 			case EPCGExSelectorRuleWeightSource::Uniform:
 				Weight = 1.0;
@@ -1236,20 +1271,39 @@ TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactory
 
 #pragma endregion
 
+#pragma region UPCGExSelectorRuleBasedFactoryData
+
+TSharedPtr<FPCGExEntryPickerOperation> UPCGExSelectorRuleBasedFactoryData::CreateEntryOperation(FPCGExContext* InContext) const
+{
+	return PCGExSelectorRuleBased::CreateOperation(Config, InContext);
+}
+
+TSharedPtr<PCGExCollections::FSelectorSharedData> UPCGExSelectorRuleBasedFactoryData::BuildSharedData(
+	const UPCGExAssetCollection* Collection,
+	const PCGExAssetCollection::FCategory* Target) const
+{
+	return PCGExSelectorRuleBased::BuildSharedData(Config, Collection, Target);
+}
+
+#pragma endregion
+
 #pragma region UPCGExSelectorRuleBasedFactoryProviderSettings
 
 UPCGExFactoryData* UPCGExSelectorRuleBasedFactoryProviderSettings::CreateFactory(FPCGExContext* InContext, UPCGExFactoryData* InFactory) const
 {
-	if (Config.Pick == EPCGExSelectorRulePick::First)
+	// The pairings that run but do nothing useful; each said once per execution, not once per input.
+	const bool bHasNearestRule = Config.Rules.ContainsByPredicate([](const FPCGExSelectorRule& Rule) { return Rule.Type == EPCGExSelectorRuleType::Nearest; });
+	if (Config.Pick == EPCGExSelectorRulePick::First && bHasNearestRule)
 	{
-		for (const FPCGExSelectorRule& Rule : Config.Rules)
-		{
-			if (Rule.Type == EPCGExSelectorRuleType::Nearest)
-			{
-				PCGEX_LOG_INVALID_INPUT(InContext, FTEXT("Selector : Rule-Based -- Nearest rules do nothing under the First pick."))
-				break;
-			}
-		}
+		PCGEX_LOG_INVALID_INPUT(InContext, FTEXT("Selector : Rule-Based -- Nearest rules do nothing under the First pick."))
+	}
+	else if (Config.Pick == EPCGExSelectorRulePick::Nearest && !bHasNearestRule)
+	{
+		PCGEX_LOG_INVALID_INPUT(InContext, FTEXT("Selector : Rule-Based -- the Nearest pick has no Nearest rule: every entry is at the same distance."))
+	}
+	else if (Config.Pick == EPCGExSelectorRulePick::Narrowest && !Config.Rules.ContainsByPredicate([](const FPCGExSelectorRule& Rule) { return Rule.Type == EPCGExSelectorRuleType::Range; }))
+	{
+		PCGEX_LOG_INVALID_INPUT(InContext, FTEXT("Selector : Rule-Based -- the Narrowest pick has no Range rule: every entry is as narrow as the others, and the pick is a plain draw."))
 	}
 
 	UPCGExSelectorRuleBasedFactoryData* NewFactory = InContext->ManagedObjects->New<UPCGExSelectorRuleBasedFactoryData>();
