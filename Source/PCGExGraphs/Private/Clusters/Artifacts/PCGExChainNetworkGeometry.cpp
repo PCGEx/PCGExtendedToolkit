@@ -82,22 +82,40 @@ namespace PCGExChainNetworkGeometry
 		TArray<FSpanPoint>& InOutPoints,
 		const bool bStartSide,
 		const FBoundary& InBoundary,
+		const PCGExClusters::ESpanBoundary InShape,
 		const double InBufferSquared,
 		const bool bInterpolateTangentLength,
 		const FVector& InUpAxis)
 	{
+		// Nothing to cut against: the run reaches the junction's node. Without this, a run that comes back across
+		// the junction would be cut there instead.
+		if (InBoundary.Radius <= 0)
+		{
+			return true;
+		}
+
 		const int32 NumPoints = InOutPoints.Num();
+		const bool bSphere = InShape == PCGExClusters::ESpanBoundary::Sphere;
+
+		// How far out a position is, in the terms the radius is given in.
+		auto Measure = [&](const FVector& InPosition) -> double
+		{
+			return bSphere
+				? FVector::Dist(InPosition, InBoundary.Center)
+				: ((InPosition - InBoundary.Center) | InBoundary.Direction);
+		};
 
 		int32 CrossingIndex = -1;
 		double PrevTangentLength = 0;
 		double CrossingTangentLength = 0;
 		double Alpha = 0;
+		FVector Snap = InBoundary.GetSnap();
 
 		// Point j is the first one past the boundary, coming from the junction.
 		auto TryMatch = [&](const int32 j) -> bool
 		{
-			const double Projection = (InOutPoints[j].Position - InBoundary.Center) | InBoundary.Direction;
-			const double PrevProjection = (InOutPoints[j - 1].Position - InBoundary.Center) | InBoundary.Direction;
+			const double Projection = Measure(InOutPoints[j].Position);
+			const double PrevProjection = Measure(InOutPoints[j - 1].Position);
 
 			const bool bMatch = bStartSide
 				? (Projection >= InBoundary.Radius && PrevProjection < InBoundary.Radius)
@@ -108,7 +126,24 @@ namespace PCGExChainNetworkGeometry
 				CrossingIndex = j;
 				PrevTangentLength = InOutPoints[j - 1].TangentLength;
 				CrossingTangentLength = InOutPoints[j].TangentLength;
-				Alpha = (InBoundary.Radius - PrevProjection) / (Projection - PrevProjection);
+
+				if (bSphere)
+				{
+					// Where the edge from j - 1 to j goes through the sphere: the far root leaving it, the near one entering it.
+					const FVector Edge = InOutPoints[j].Position - InOutPoints[j - 1].Position;
+					const FVector FromCenter = InOutPoints[j - 1].Position - InBoundary.Center;
+					const double A = Edge | Edge;
+					const double B = FromCenter | Edge;
+					const double C = (FromCenter | FromCenter) - InBoundary.Radius * InBoundary.Radius;
+					const double Root = FMath::Sqrt(FMath::Max(0.0, B * B - A * C));
+
+					Alpha = A > UE_DOUBLE_SMALL_NUMBER ? FMath::Clamp((bStartSide ? -B + Root : -B - Root) / A, 0.0, 1.0) : 0.0;
+					Snap = InOutPoints[j - 1].Position + Edge * Alpha;
+				}
+				else
+				{
+					Alpha = (InBoundary.Radius - PrevProjection) / (Projection - PrevProjection);
+				}
 			}
 
 			return bMatch;
@@ -138,11 +173,8 @@ namespace PCGExChainNetworkGeometry
 
 		if (CrossingIndex == -1)
 		{
-			const FVector& EndPosition = bStartSide ? InOutPoints[0].Position : InOutPoints.Last().Position;
-			return ((EndPosition - InBoundary.Center) | InBoundary.Direction) >= InBoundary.Radius;
+			return Measure(bStartSide ? InOutPoints[0].Position : InOutPoints.Last().Position) >= InBoundary.Radius;
 		}
-
-		const FVector Snap = InBoundary.GetSnap();
 
 		FSpanPoint Crossing;
 		Crossing.Position = Snap;
@@ -385,7 +417,7 @@ namespace PCGExClusters
 				{
 					Points[0].Position += Points[0].Rotation.RotateVector(FVector::ForwardVector) * Boundary.Radius;
 				}
-				else if (!PCGExChainNetworkGeometry::TrimEnd(Points, true, Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
+				else if (!PCGExChainNetworkGeometry::TrimEnd(Points, true, Boundary, InSettings.Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
 				{
 					return false;
 				}
@@ -398,7 +430,7 @@ namespace PCGExClusters
 				{
 					Points.Last().Position += Points.Last().Rotation.RotateVector(FVector::BackwardVector) * Boundary.Radius;
 				}
-				else if (!PCGExChainNetworkGeometry::TrimEnd(Points, false, Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
+				else if (!PCGExChainNetworkGeometry::TrimEnd(Points, false, Boundary, InSettings.Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
 				{
 					return false;
 				}

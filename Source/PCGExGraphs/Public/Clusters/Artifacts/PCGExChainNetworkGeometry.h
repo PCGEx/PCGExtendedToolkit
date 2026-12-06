@@ -129,10 +129,22 @@ namespace PCGExClusters
 		int32 Node = -1;
 	};
 
+	/** What a span is cut against at a junction. */
+	enum class ESpanBoundary : uint8
+	{
+		/** The plane across the arm, a radius away along it: a flat mouth, however far the span strays sideways. */
+		Plane,
+		/** A radius away from the junction's node, in any direction. */
+		Sphere,
+	};
+
 	struct PCGEXGRAPHS_API FSpanFitSettings
 	{
 		/** Cut the span where it crosses each junction's radius. Off, each end is only pushed out by its radius, along its heading. */
 		bool bTrim = true;
+
+		/** What the cut is made against. An arm whose radius is zero or less is never cut. */
+		ESpanBoundary Boundary = ESpanBoundary::Plane;
 
 		/** Once cut, points closer than this to the cut are dropped. */
 		double TrimBuffer = 0;
