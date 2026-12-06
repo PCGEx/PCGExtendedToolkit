@@ -300,6 +300,24 @@ namespace PCGExBinPacking3D
 
 #pragma endregion
 
+#pragma region FBP3DOrientation
+
+	FBP3DOrientation::FBP3DOrientation(const FVector& ItemSize, const FVector& ItemPadding, const FRotator& InRotation, const bool bAbsolutePadding)
+		: Rotation(InRotation)
+		  , RotatedSize(FBP3DRotationHelper::RotateSize(ItemSize, InRotation))
+		  , EffectivePadding(ItemPadding)
+	{
+		if (!bAbsolutePadding && !InRotation.IsNearlyZero())
+		{
+			EffectivePadding = FBP3DRotationHelper::RotateSize(ItemPadding, InRotation);
+		}
+
+		// Padded size is what the algorithm uses for placement/collision
+		PaddedSize = RotatedSize + EffectivePadding * 2.0;
+	}
+
+#pragma endregion
+
 #pragma region FBP3DBin
 
 	FBP3DBin::FBP3DBin(int32 InBinIndex, const PCGExData::FConstPoint& InBinPoint, const FVector& InSeed)
@@ -398,16 +416,31 @@ namespace PCGExBinPacking3D
 		return Result;
 	}
 
+	bool FBP3DBin::IsCoveredBy(const FVector& Point, const FBox& PaddedItemBox) const
+	{
+		// Strictly inside by default. When retiring, the face nearest the pack origin counts too: a box grown from
+		// there away from the origin runs into the item, the same way HasOverlap would reject it.
+		const double NearFace = bRetireCoveredPoints ? -KINDA_SMALL_NUMBER : KINDA_SMALL_NUMBER;
+
+		for (int C = 0; C < 3; C++)
+		{
+			const double MinInset = PackSign[C] > 0 ? NearFace : KINDA_SMALL_NUMBER;
+			const double MaxInset = PackSign[C] > 0 ? KINDA_SMALL_NUMBER : NearFace;
+
+			if (Point[C] <= PaddedItemBox.Min[C] + MinInset || Point[C] >= PaddedItemBox.Max[C] - MaxInset)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
 	bool FBP3DBin::IsInsideAnyItem(const FVector& Point) const
 	{
 		for (const FBP3DItem& Item : Items)
 		{
-			if (Point.X > Item.PaddedBox.Min.X + KINDA_SMALL_NUMBER &&
-				Point.X < Item.PaddedBox.Max.X - KINDA_SMALL_NUMBER &&
-				Point.Y > Item.PaddedBox.Min.Y + KINDA_SMALL_NUMBER &&
-				Point.Y < Item.PaddedBox.Max.Y - KINDA_SMALL_NUMBER &&
-				Point.Z > Item.PaddedBox.Min.Z + KINDA_SMALL_NUMBER &&
-				Point.Z < Item.PaddedBox.Max.Z - KINDA_SMALL_NUMBER)
+			if (IsCoveredBy(Point, Item.PaddedBox))
 			{
 				return true;
 			}
@@ -457,20 +490,8 @@ namespace PCGExBinPacking3D
 
 	void FBP3DBin::RemoveInvalidExtremePoints(const FBox& PaddedItemBox)
 	{
-		for (int32 i = ExtremePoints.Num() - 1; i >= 0; i--)
-		{
-			const FVector& EP = ExtremePoints[i];
-			// Remove if EP is strictly inside the newly placed item's padded box
-			if (EP.X > PaddedItemBox.Min.X + KINDA_SMALL_NUMBER &&
-				EP.X < PaddedItemBox.Max.X - KINDA_SMALL_NUMBER &&
-				EP.Y > PaddedItemBox.Min.Y + KINDA_SMALL_NUMBER &&
-				EP.Y < PaddedItemBox.Max.Y - KINDA_SMALL_NUMBER &&
-				EP.Z > PaddedItemBox.Min.Z + KINDA_SMALL_NUMBER &&
-				EP.Z < PaddedItemBox.Max.Z - KINDA_SMALL_NUMBER)
-			{
-				ExtremePoints.RemoveAt(i);
-			}
-		}
+		// Order-preserving: candidates tie-break on extreme point order.
+		ExtremePoints.RemoveAll([&](const FVector& EP) { return IsCoveredBy(EP, PaddedItemBox); });
 	}
 
 	bool FBP3DBin::HasOverlap(const FBox& TestBox) const
@@ -540,12 +561,7 @@ namespace PCGExBinPacking3D
 		return 1.0 - (static_cast<double>(FMath::Min(Contacts, 6)) / 6.0);
 	}
 
-	bool FBP3DBin::EvaluatePlacement(
-		const FVector& ItemSize,
-		const FVector& ItemPadding,
-		int32 EPIndex,
-		const FRotator& Rotation,
-		FBP3DPlacementCandidate& OutCandidate) const
+	bool FBP3DBin::EvaluatePlacement(const FBP3DOrientation& Orientation, const int32 EPIndex, FBP3DPlacementCandidate& OutCandidate) const
 	{
 		if (EPIndex < 0 || EPIndex >= ExtremePoints.Num())
 		{
@@ -553,17 +569,9 @@ namespace PCGExBinPacking3D
 		}
 
 		const FVector& EP = ExtremePoints[EPIndex];
-		const FVector RotatedSize = FBP3DRotationHelper::RotateSize(ItemSize, Rotation);
-
-		// Compute effective padding (rotate if not absolute)
-		FVector EffectivePadding = ItemPadding;
-		if (!bAbsolutePadding && !Rotation.IsNearlyZero())
-		{
-			EffectivePadding = FBP3DRotationHelper::RotateSize(ItemPadding, Rotation);
-		}
-
-		// Padded size is what the algorithm uses for placement/collision
-		const FVector PaddedSize = RotatedSize + EffectivePadding * 2.0;
+		const FVector& RotatedSize = Orientation.RotatedSize;
+		const FVector& EffectivePadding = Orientation.EffectivePadding;
+		const FVector& PaddedSize = Orientation.PaddedSize;
 
 		// Compute placement position for the padded box based on packing direction
 		FVector PaddedMin;
@@ -622,19 +630,16 @@ namespace PCGExBinPacking3D
 		const double ManhattanDist = Diff.X + Diff.Y + Diff.Z;
 		const double LoadBalanceScore = MaxManhattan > KINDA_SMALL_NUMBER ? ManhattanDist / MaxManhattan : 0.0;
 
-		// Contact score -- uses padded box for algorithm adjacency
-		const double ContactScoreVal = ComputeContactScore(PaddedBox);
-
 		OutCandidate.BinIndex = BinIndex;
 		OutCandidate.EPIndex = EPIndex;
-		OutCandidate.Rotation = Rotation;
+		OutCandidate.Rotation = Orientation.Rotation;
 		OutCandidate.RotatedSize = RotatedSize;
 		OutCandidate.PlacementMin = ActualMin;
 		OutCandidate.EffectivePadding = EffectivePadding;
+		OutCandidate.PaddedBox = PaddedBox;
 		OutCandidate.BinUsageScore = BinUsageScore;
 		OutCandidate.HeightScore = NormalizedZ;
 		OutCandidate.LoadBalanceScore = LoadBalanceScore;
-		OutCandidate.ContactScore = ContactScoreVal;
 
 		return true;
 	}
@@ -909,6 +914,14 @@ namespace PCGExBinPacking3D
 			FBP3DRotationHelper::GetRotationsToTest(Settings->RotationMode, RotationsToTest);
 		}
 
+		TArray<FBP3DOrientation, TInlineAllocator<24>> Orientations;
+		for (const FRotator& Rotation : RotationsToTest)
+		{
+			Orientations.Emplace(OriginalSize, InItem.Padding, Rotation, Settings->bAbsolutePadding);
+		}
+
+		const double ContactWeight = Settings->ObjectiveWeightContact;
+
 		// Positive affinity: if item belongs to a group that's already placed, restrict to that bin
 		const int32 RequiredBin = Settings->bEnableAffinities ? FindRequiredBinForPositiveAffinity(InItem.Category) : -1;
 
@@ -934,47 +947,65 @@ namespace PCGExBinPacking3D
 				}
 			}
 
-			for (int32 EPIdx = 0; EPIdx < Bin->GetEPCount(); EPIdx++)
+			const int32 NumEPs = Bin->GetEPCount();
+			for (int32 EPIdx = 0; EPIdx < NumEPs; EPIdx++)
 			{
-				for (int32 RotIdx = 0; RotIdx < RotationsToTest.Num(); RotIdx++)
+				for (const FBP3DOrientation& Orientation : Orientations)
 				{
 					FBP3DPlacementCandidate Candidate;
 
-					if (Bin->EvaluatePlacement(OriginalSize, InItem.Padding, EPIdx, RotationsToTest[RotIdx], Candidate))
+					if (!Bin->EvaluatePlacement(Orientation, EPIdx, Candidate))
 					{
-						// Support check -- reject placements with no physical support beneath
-						if (Settings->bRequireSupport)
+						continue;
+					}
+
+					// Support check -- reject placements with no physical support beneath
+					if (Settings->bRequireSupport)
+					{
+						const FBox CandidateActualBox(Candidate.PlacementMin, Candidate.PlacementMin + Candidate.RotatedSize);
+						const FBox CandidatePaddedBox = CandidateActualBox.ExpandBy(Candidate.EffectivePadding);
+						const double Support = Bin->ComputeSupportRatio(CandidatePaddedBox);
+						if (Support < InItem.MinSupportRatio - KINDA_SMALL_NUMBER)
 						{
-							const FBox CandidateActualBox(Candidate.PlacementMin, Candidate.PlacementMin + Candidate.RotatedSize);
-							const FBox CandidatePaddedBox = CandidateActualBox.ExpandBy(Candidate.EffectivePadding);
-							const double Support = Bin->ComputeSupportRatio(CandidatePaddedBox);
-							if (Support < InItem.MinSupportRatio - KINDA_SMALL_NUMBER)
-							{
-								continue;
-							}
-							// With MinSupportRatio=0, still reject fully floating items (no support at all)
-							if (Support < KINDA_SMALL_NUMBER)
-							{
-								continue;
-							}
+							continue;
+						}
+						// With MinSupportRatio=0, still reject fully floating items (no support at all)
+						if (Support < KINDA_SMALL_NUMBER)
+						{
+							continue;
+						}
+					}
+
+					// Load bearing post-check
+					if (Settings->bEnableLoadBearing)
+					{
+						if (!Bin->CheckLoadBearing(Candidate, InItem.Weight, InItem.LoadBearingThreshold))
+						{
+							continue;
+						}
+					}
+
+					double Score = ComputeBaseScore(Candidate);
+
+					if (ContactWeight != 0.0)
+					{
+						// Contact is in [0,1]: under a positive weight it only raises the score, so a base score
+						// that already loses cannot win. A negative weight (override pin) gets no such shortcut.
+						if (ContactWeight > 0.0 && Score >= BestScore)
+						{
+							continue;
 						}
 
-						// Load bearing post-check
-						if (Settings->bEnableLoadBearing)
-						{
-							if (!Bin->CheckLoadBearing(Candidate, InItem.Weight, InItem.LoadBearingThreshold))
-							{
-								continue;
-							}
-						}
+						Candidate.ContactScore = Bin->ComputeContactScore(Candidate.PaddedBox);
+						Score += ContactWeight * Candidate.ContactScore;
+					}
 
-						Candidate.Score = ComputeFinalScore(Candidate);
+					Candidate.Score = Score;
 
-						if (Candidate.Score < BestScore)
-						{
-							BestScore = Candidate.Score;
-							BestCandidate = Candidate;
-						}
+					if (Score < BestScore)
+					{
+						BestScore = Score;
+						BestCandidate = Candidate;
 					}
 				}
 			}
@@ -1020,12 +1051,12 @@ namespace PCGExBinPacking3D
 		return BestCandidate;
 	}
 
-	double FProcessor::ComputeFinalScore(const FBP3DPlacementCandidate& Candidate) const
+	double FProcessor::ComputeBaseScore(const FBP3DPlacementCandidate& Candidate) const
 	{
+		// Every objective but contact, which the caller adds last because it is the costly one.
 		return Settings->ObjectiveWeightBinUsage * Candidate.BinUsageScore +
 			Settings->ObjectiveWeightHeight * Candidate.HeightScore +
-			Settings->ObjectiveWeightLoadBalance * Candidate.LoadBalanceScore +
-			Settings->ObjectiveWeightContact * Candidate.ContactScore;
+			Settings->ObjectiveWeightLoadBalance * Candidate.LoadBalanceScore;
 	}
 
 	void FProcessor::RegisterBuffersDependencies(PCGExData::FFacadePreloader& FacadePreloader)
@@ -1058,9 +1089,9 @@ namespace PCGExBinPacking3D
 		TSharedPtr<PCGExData::FPointIO> TargetBins = Context->Bins->Pairs[BatchIndex];
 		PCGEX_INIT_IO(TargetBins, PCGExData::EIOInit::Duplicate)
 
-		// Init shorthand buffers
+		// Init shorthand buffers. Never scoped: items are read in processing order, not in scope order.
 		PaddingBuffer = Settings->OccupationPadding.GetValueSetting();
-		if (!PaddingBuffer->Init(PointDataFacade))
+		if (!PaddingBuffer->Init(PointDataFacade, false))
 		{
 			return false;
 		}
@@ -1069,7 +1100,7 @@ namespace PCGExBinPacking3D
 		if (Settings->bEnableWeightConstraint || Settings->bEnableLoadBearing)
 		{
 			ItemWeightBuffer = Settings->ItemWeight.GetValueSetting();
-			if (!ItemWeightBuffer->Init(PointDataFacade))
+			if (!ItemWeightBuffer->Init(PointDataFacade, false))
 			{
 				return false;
 			}
@@ -1078,7 +1109,7 @@ namespace PCGExBinPacking3D
 		if (Settings->bEnableAffinities)
 		{
 			CategoryBuffer = Settings->ItemCategory.GetValueSetting();
-			if (!CategoryBuffer->Init(PointDataFacade))
+			if (!CategoryBuffer->Init(PointDataFacade, false))
 			{
 				return false;
 			}
@@ -1089,7 +1120,7 @@ namespace PCGExBinPacking3D
 		if (Settings->bEnableLoadBearing)
 		{
 			LoadBearingThresholdBuffer = Settings->LoadBearingThreshold.GetValueSetting();
-			if (!LoadBearingThresholdBuffer->Init(PointDataFacade))
+			if (!LoadBearingThresholdBuffer->Init(PointDataFacade, false))
 			{
 				return false;
 			}
@@ -1098,7 +1129,7 @@ namespace PCGExBinPacking3D
 		if (Settings->bRequireSupport)
 		{
 			MinSupportRatioBuffer = Settings->MinSupportRatio.GetValueSetting();
-			if (!MinSupportRatioBuffer->Init(PointDataFacade))
+			if (!MinSupportRatioBuffer->Init(PointDataFacade, false))
 			{
 				return false;
 			}
@@ -1149,20 +1180,33 @@ namespace PCGExBinPacking3D
 
 		PCGExArrayHelpers::ArrayOfIndices(ProcessingOrder, NumPoints);
 
+		const UPCGBasePointData* InPoints = PointDataFacade->GetIn();
+
+		TArray<double> Volumes;
+		if (Settings->bSortByVolume)
+		{
+			Volumes.SetNumUninitialized(NumPoints);
+		}
+
+		// Lower bound of any padded item dimension, whatever the orientation
+		double MinPaddedDimension = TNumericLimits<double>::Max();
+
+		for (int32 i = 0; i < NumPoints; i++)
+		{
+			const FVector Size = PCGExMath::GetLocalBounds<EPCGExPointBoundsSource::ScaledBounds>(PCGExData::FConstPoint(InPoints, i)).GetSize();
+			MinPaddedDimension = FMath::Min(MinPaddedDimension, Size.GetMin() + PaddingBuffer->Read(i).GetMin() * 2.0);
+
+			if (Settings->bSortByVolume)
+			{
+				Volumes[i] = Size.X * Size.Y * Size.Z;
+			}
+		}
+
+		const bool bRetireCoveredPoints = MinPaddedDimension > KINDA_SMALL_NUMBER * 2.0;
+
 		// Sort by volume if enabled (Best-Fit Decreasing approach)
 		if (Settings->bSortByVolume)
 		{
-			const UPCGBasePointData* InPoints = PointDataFacade->GetIn();
-
-			TArray<double> Volumes;
-			Volumes.SetNum(NumPoints);
-
-			for (int32 i = 0; i < NumPoints; i++)
-			{
-				const FVector Size = PCGExMath::GetLocalBounds<EPCGExPointBoundsSource::ScaledBounds>(PCGExData::FConstPoint(InPoints, i)).GetSize();
-				Volumes[i] = Size.X * Size.Y * Size.Z;
-			}
-
 			if (Settings->SortDirection == EPCGExSortDirection::Descending)
 			{
 				ProcessingOrder.Sort([&Volumes](const int32 A, const int32 B)
@@ -1201,7 +1245,7 @@ namespace PCGExBinPacking3D
 
 			PCGEX_MAKE_SHARED(NewBin, FBP3DBin, i, BinPoint, Seed)
 
-			NewBin->bAbsolutePadding = Settings->bAbsolutePadding;
+			NewBin->bRetireCoveredPoints = bRetireCoveredPoints;
 
 			if (BinMaxWeightBuffer)
 			{
@@ -1245,7 +1289,17 @@ namespace PCGExBinPacking3D
 			Item.LoadBearingThreshold = LoadBearingThresholdBuffer ? LoadBearingThresholdBuffer->Read(PointIndex) : 1.0;
 			Item.MinSupportRatio = MinSupportRatioBuffer ? MinSupportRatioBuffer->Read(PointIndex) : 0.0;
 
-			FBP3DPlacementCandidate BestPlacement = FindBestPlacement(Item);
+			const FBP3DItemSignature Signature(Item);
+
+			FBP3DPlacementCandidate BestPlacement;
+			if (!UnplaceableSignatures.Contains(Signature))
+			{
+				BestPlacement = FindBestPlacement(Item);
+				if (!BestPlacement.IsValid())
+				{
+					UnplaceableSignatures.Add(Signature);
+				}
+			}
 
 			bool bPlaced = false;
 			if (BestPlacement.IsValid())
@@ -1253,6 +1307,7 @@ namespace PCGExBinPacking3D
 				TSharedPtr<FBP3DBin>& Bin = Bins[BestPlacement.BinIndex];
 				Bin->CommitPlacement(BestPlacement, Item);
 				Bin->UpdatePoint(Point, Item);
+				UnplaceableSignatures.Reset();
 				bPlaced = true;
 			}
 

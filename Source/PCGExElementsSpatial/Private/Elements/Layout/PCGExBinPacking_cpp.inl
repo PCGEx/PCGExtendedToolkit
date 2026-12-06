@@ -306,8 +306,9 @@ namespace PCGExBinPacking
 		TSharedPtr<PCGExData::FPointIO> TargetBins = Context->Bins->Pairs[BatchIndex];
 		PCGEX_INIT_IO(TargetBins, PCGExData::EIOInit::Duplicate)
 
+		// Never scoped: items are read in processing order, not in scope order.
 		PaddingBuffer = Settings->OccupationPadding.GetValueSetting();
-		if (!PaddingBuffer->Init(PointDataFacade))
+		if (!PaddingBuffer->Init(PointDataFacade, false))
 		{
 			return false;
 		}

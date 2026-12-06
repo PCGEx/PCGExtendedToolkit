@@ -21,6 +21,62 @@ TSharedRef<IPropertyTypeCustomization> FPCGExSelectorRangeAxisCustomization::Mak
 	return MakeShareable(new FPCGExSelectorRangeAxisCustomization());
 }
 
+TSharedRef<SWidget> FPCGExSelectorRangeAxisCustomization::MakeRangeFields(
+	const TSharedPtr<IPropertyHandle>& SourceModeHandle,
+	const TSharedPtr<IPropertyHandle>& MinNameHandle,
+	const TSharedPtr<IPropertyHandle>& MaxNameHandle,
+	const TSharedPtr<IPropertyHandle>& RangeNameHandle)
+{
+	// SWidgetSwitcher (rather than sibling slots with toggled Visibility) keeps the inactive variant from claiming FillWidth.
+	return SNew(SWidgetSwitcher)
+	.WidgetIndex_Lambda(
+		[SourceModeHandle]()
+		{
+			uint8 RawValue = 0;
+			if (SourceModeHandle.IsValid() && SourceModeHandle->GetValue(RawValue) == FPropertyAccess::Success)
+			{
+				return static_cast<EPCGExRangeSourceMode>(RawValue) == EPCGExRangeSourceMode::Vector2 ? 1 : 0;
+			}
+			return 0;
+		})
+
+	// Slot 0 -- TwoNumerics: "min:[MinPropertyName] max:[MaxPropertyName]"
+	+ SWidgetSwitcher::Slot()
+	[
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
+		[
+			MakeSmallLabel(TEXT("min:"))
+		]
+		+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
+		[
+			MinNameHandle->CreatePropertyValueWidget()
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0, 1, 0)
+		[
+			MakeSmallLabel(TEXT("max:"))
+		]
+		+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
+		[
+			MaxNameHandle->CreatePropertyValueWidget()
+		]
+	]
+
+	// Slot 1 -- Vector2: "min:max [RangePropertyName]"
+	+ SWidgetSwitcher::Slot()
+	[
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
+		[
+			MakeSmallLabel(TEXT("min:max"))
+		]
+		+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
+		[
+			RangeNameHandle->CreatePropertyValueWidget()
+		]
+	];
+}
+
 void FPCGExSelectorRangeAxisCustomization::CustomizeHeader(
 	TSharedRef<IPropertyHandle> PropertyHandle,
 	FDetailWidgetRow& HeaderRow,
@@ -50,59 +106,11 @@ void FPCGExSelectorRangeAxisCustomization::CustomizeHeader(
 		[
 			SNew(SHorizontalBox)
 
-			// Property fields -- switched on SourceMode. SWidgetSwitcher (rather than sibling slots
-			// with toggled Visibility) keeps the inactive variant from claiming FillWidth.
 			+ SHorizontalBox::Slot()
 			.FillWidth(1)
 			.VAlign(VAlign_Center)
 			[
-				SNew(SWidgetSwitcher)
-				.WidgetIndex_Lambda(
-					[SourceModeHandle]()
-					{
-						uint8 RawValue = 0;
-						if (SourceModeHandle.IsValid() && SourceModeHandle->GetValue(RawValue) == FPropertyAccess::Success)
-						{
-							return static_cast<EPCGExRangeSourceMode>(RawValue) == EPCGExRangeSourceMode::Vector2 ? 1 : 0;
-						}
-						return 0;
-					})
-
-				// Slot 0 -- TwoNumerics: "min:[MinPropertyName] max:[MaxPropertyName]"
-				+ SWidgetSwitcher::Slot()
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MakeSmallLabel(TEXT("min:"))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MinNameHandle->CreatePropertyValueWidget()
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0, 1, 0)
-					[
-						MakeSmallLabel(TEXT("max:"))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MaxNameHandle->CreatePropertyValueWidget()
-					]
-				]
-
-				// Slot 1 -- Vector2: "min:max [RangePropertyName]"
-				+ SWidgetSwitcher::Slot()
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1, 0)
-					[
-						MakeSmallLabel(TEXT("min:max"))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(1, 0)
-					[
-						RangeNameHandle->CreatePropertyValueWidget()
-					]
-				]
+				MakeRangeFields(SourceModeHandle, MinNameHandle, MaxNameHandle, RangeNameHandle)
 			]
 
 			// BoundaryMode -- compact cycle button trailing the property fields.
