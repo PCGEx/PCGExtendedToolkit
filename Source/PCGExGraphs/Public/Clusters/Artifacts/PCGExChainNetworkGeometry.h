@@ -122,7 +122,7 @@ namespace PCGExClusters
 		/** X runs along the direction of travel, Z leans toward the polyline's up axis. */
 		FRotator Rotation = FRotator::ZeroRotator;
 
-		/** Shared by the arrive and leave tangents. Zero until a caller or ComputeTangents sets it. */
+		/** Length of the Bezier handle on each side of the point, along X: a third of the spline tangent there. Zero until a caller or ComputeTangents sets it. */
 		float TangentLength = 0;
 
 		/** Cluster node the point sits on, -1 for a point added where the span crosses a junction's radius. */
@@ -196,8 +196,8 @@ namespace PCGExClusters
 		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager);
 
 	/**
-	 * WriteTangentPath over span points: each leaves along its X by its tangent length, and arrives against it by the same length.
-	 * Same call-order contract.
+	 * WriteTangentPath over span points. Arrive and leave are spline tangents, both along the point's X at three times its handle
+	 * length: a spline built from them follows the Bezier the handles describe. Same call-order contract.
 	 */
 	PCGEXGRAPHS_API void WriteSpanPath(
 		const TSharedRef<PCGExData::FPointIO>& InPathIO,

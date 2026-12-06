@@ -570,12 +570,12 @@ namespace PCGExClusters
 
 		for (int32 i = 0; i < NumPoints; i++)
 		{
-			const FVector Forward = InPoints[i].Rotation.RotateVector(FVector::ForwardVector);
-			const double TangentLength = InPoints[i].TangentLength;
+			// A Bezier handle is a third of the Hermite tangent a spline point stores, and both tangents run along travel.
+			const FVector Tangent = InPoints[i].Rotation.RotateVector(FVector::ForwardVector) * (3.0 * InPoints[i].TangentLength);
 
 			Transforms[i] = FTransform(InPoints[i].Rotation, InPoints[i].Position);
-			Arrive[i] = -Forward * TangentLength;
-			Leave[i] = Forward * TangentLength;
+			Arrive[i] = Tangent;
+			Leave[i] = Tangent;
 		}
 
 		WriteTangentPath(InPathIO, Transforms, Arrive, Leave, InArriveName, InLeaveName, InTaskManager);
