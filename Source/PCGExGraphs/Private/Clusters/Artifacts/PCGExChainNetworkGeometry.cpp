@@ -516,21 +516,24 @@ namespace PCGExClusters
 
 #pragma region Paths
 
-	void WriteSpanPath(
+	void WriteTangentPath(
 		const TSharedRef<PCGExData::FPointIO>& InPathIO,
-		const TConstArrayView<FSpanPoint> InPoints,
+		const TConstArrayView<FTransform> InTransforms,
+		const TConstArrayView<FVector> InArrive,
+		const TConstArrayView<FVector> InLeave,
 		const FName InArriveName,
 		const FName InLeaveName,
 		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager)
 	{
-		const int32 NumPoints = InPoints.Num();
+		const int32 NumPoints = InTransforms.Num();
+		check(InArrive.Num() == NumPoints && InLeave.Num() == NumPoints);
 
 		PCGExPointArrayDataHelpers::SetNumPointsAllocated(InPathIO->GetOut(), NumPoints);
 		TPCGValueRange<FTransform> Transforms = InPathIO->GetOut()->GetTransformValueRange();
 
 		for (int32 i = 0; i < NumPoints; i++)
 		{
-			Transforms[i] = FTransform(InPoints[i].Rotation, InPoints[i].Position);
+			Transforms[i] = InTransforms[i];
 		}
 
 		Helpers::CleanupClusterData(InPathIO);
@@ -542,14 +545,40 @@ namespace PCGExClusters
 
 		for (int32 i = 0; i < NumPoints; i++)
 		{
-			const FVector Forward = InPoints[i].Rotation.RotateVector(FVector::ForwardVector);
-			const double TangentLength = InPoints[i].TangentLength;
-
-			ArriveWriter->SetValue(i, -Forward * TangentLength);
-			LeaveWriter->SetValue(i, Forward * TangentLength);
+			ArriveWriter->SetValue(i, InArrive[i]);
+			LeaveWriter->SetValue(i, InLeave[i]);
 		}
 
 		PathFacade->WriteFastest(InTaskManager);
+	}
+
+	void WriteSpanPath(
+		const TSharedRef<PCGExData::FPointIO>& InPathIO,
+		const TConstArrayView<FSpanPoint> InPoints,
+		const FName InArriveName,
+		const FName InLeaveName,
+		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager)
+	{
+		const int32 NumPoints = InPoints.Num();
+
+		TArray<FTransform> Transforms;
+		TArray<FVector> Arrive;
+		TArray<FVector> Leave;
+		Transforms.SetNumUninitialized(NumPoints);
+		Arrive.SetNumUninitialized(NumPoints);
+		Leave.SetNumUninitialized(NumPoints);
+
+		for (int32 i = 0; i < NumPoints; i++)
+		{
+			const FVector Forward = InPoints[i].Rotation.RotateVector(FVector::ForwardVector);
+			const double TangentLength = InPoints[i].TangentLength;
+
+			Transforms[i] = FTransform(InPoints[i].Rotation, InPoints[i].Position);
+			Arrive[i] = -Forward * TangentLength;
+			Leave[i] = Forward * TangentLength;
+		}
+
+		WriteTangentPath(InPathIO, Transforms, Arrive, Leave, InArriveName, InLeaveName, InTaskManager);
 	}
 
 	void WriteJunctionPath(const TSharedRef<PCGExData::FPointIO>& InPathIO, const TConstArrayView<FJunctionMouth> InMouths)

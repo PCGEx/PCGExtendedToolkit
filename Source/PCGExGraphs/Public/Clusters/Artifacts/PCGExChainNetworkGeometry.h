@@ -183,8 +183,21 @@ namespace PCGExClusters
 	};
 
 	/**
-	 * Writes the points as a path: one path point per span point, tangents as two FVector attributes.
+	 * Writes a path: one path point per transform, its arrive and leave tangents as two FVector attributes. The three views are parallel.
 	 * The attributes' write is scheduled on InTaskManager: anything else written to the data must be written before the call.
+	 */
+	PCGEXGRAPHS_API void WriteTangentPath(
+		const TSharedRef<PCGExData::FPointIO>& InPathIO,
+		TConstArrayView<FTransform> InTransforms,
+		TConstArrayView<FVector> InArrive,
+		TConstArrayView<FVector> InLeave,
+		FName InArriveName,
+		FName InLeaveName,
+		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager);
+
+	/**
+	 * WriteTangentPath over span points: each leaves along its X by its tangent length, and arrives against it by the same length.
+	 * Same call-order contract.
 	 */
 	PCGEXGRAPHS_API void WriteSpanPath(
 		const TSharedRef<PCGExData::FPointIO>& InPathIO,
