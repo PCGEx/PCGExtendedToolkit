@@ -153,6 +153,16 @@ namespace PCGExClusters
 		bool bInterpolateTangentLength = false;
 	};
 
+	/** Where one end of a polyline stops: Radius away from Center. */
+	struct PCGEXGRAPHS_API FSpanStop
+	{
+		FVector Center = FVector::ZeroVector;
+
+		/** Unit vector along which the polyline leaves Center. */
+		FVector Direction = FVector::ForwardVector;
+		double Radius = 0;
+	};
+
 	/**
 	 * The points of one span, from its nodes to a polyline that stops at the junctions it ends on.
 	 * Call order: Init, then whatever the caller sets per point through FSpanPoint::Node, then FitToJunctions, then ComputeTangents.
@@ -176,6 +186,12 @@ namespace PCGExClusters
 		 * False when nothing usable is left: the span lies inside a junction, or fewer than two points remain.
 		 */
 		bool FitToJunctions(const FChainNetwork& InNetwork, int32 InSpanIndex, TConstArrayView<double> InArmRadii, const FSpanFitSettings& InSettings);
+
+		/**
+		 * Stops each end of an open polyline at a stop the caller gives; a null stop leaves that end alone. For ends that
+		 * are no arm of a network, or a loop the caller lays out as an open run. Returns as FitToJunctions does.
+		 */
+		bool FitEnds(const FSpanStop* InStart, const FSpanStop* InEnd, const FSpanFitSettings& InSettings);
 
 		/** Turns every point to face from its previous neighbour to its next one and sets its tangent length. Ends mirror their only neighbour. */
 		void ComputeTangents(ESpanTangentMode InMode, double InScale = 1, bool bClampToShortNeighbor = false);

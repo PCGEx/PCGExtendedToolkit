@@ -25,29 +25,23 @@ namespace PCGExChainNetworkGeometry
 		return Rotation;
 	}
 
-	/** Where a span stops at a junction: a plane across Direction, Radius away from Center. */
-	struct FBoundary
+	using PCGExClusters::FSpanStop;
+
+	/** The point of the stop that lies on the way out. */
+	FVector GetSnap(const FSpanStop& InStop)
 	{
-		FVector Center = FVector::ZeroVector;
-		/** Unit vector from the junction along the span. */
-		FVector Direction = FVector::ForwardVector;
-		double Radius = 0;
+		return InStop.Center + InStop.Direction * InStop.Radius;
+	}
 
-		FVector GetSnap() const
-		{
-			return Center + Direction * Radius;
-		}
-	};
-
-	FBoundary MakeBoundary(const PCGExClusters::FChainNetwork& InNetwork, const int32 InArmIndex, const TConstArrayView<double> InArmRadii)
+	FSpanStop MakeStop(const PCGExClusters::FChainNetwork& InNetwork, const int32 InArmIndex, const TConstArrayView<double> InArmRadii)
 	{
 		const PCGExClusters::FChainArm& Arm = InNetwork.Arms[InArmIndex];
 
-		FBoundary Boundary;
-		Boundary.Center = InNetwork.GetCluster()->GetPos(InNetwork.Junctions[Arm.Junction].Node);
-		Boundary.Direction = Arm.Direction;
-		Boundary.Radius = InArmRadii[InArmIndex];
-		return Boundary;
+		FSpanStop Stop;
+		Stop.Center = InNetwork.GetCluster()->GetPos(InNetwork.Junctions[Arm.Junction].Node);
+		Stop.Direction = Arm.Direction;
+		Stop.Radius = InArmRadii[InArmIndex];
+		return Stop;
 	}
 
 	/** Drops the points next to the end point that sit closer to it than the buffer. Two points always remain. */
@@ -81,7 +75,7 @@ namespace PCGExChainNetworkGeometry
 	bool TrimEnd(
 		TArray<FSpanPoint>& InOutPoints,
 		const bool bStartSide,
-		const FBoundary& InBoundary,
+		const FSpanStop& InBoundary,
 		const PCGExClusters::ESpanBoundary InShape,
 		const double InBufferSquared,
 		const bool bInterpolateTangentLength,
@@ -109,7 +103,7 @@ namespace PCGExChainNetworkGeometry
 		double PrevTangentLength = 0;
 		double CrossingTangentLength = 0;
 		double Alpha = 0;
-		FVector Snap = InBoundary.GetSnap();
+		FVector Snap = GetSnap(InBoundary);
 
 		// Point j is the first one past the boundary, coming from the junction.
 		auto TryMatch = [&](const int32 j) -> bool
@@ -212,6 +206,42 @@ namespace PCGExChainNetworkGeometry
 
 		ApplyBuffer(InOutPoints, bStartSide, InBufferSquared);
 		return true;
+	}
+}
+
+namespace PCGExChainNetworkGeometry
+{
+	/** Writes a path of InNumPoints points straight into the data: InFill gives each point's transform and two tangents. */
+	template <typename FillType>
+	void WritePath(
+		const TSharedRef<PCGExData::FPointIO>& InPathIO,
+		const int32 InNumPoints,
+		const FName InArriveName,
+		const FName InLeaveName,
+		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager,
+		FillType&& InFill)
+	{
+		PCGExPointArrayDataHelpers::SetNumPointsAllocated(InPathIO->GetOut(), InNumPoints);
+		PCGExClusters::Helpers::CleanupClusterData(InPathIO);
+
+		PCGEX_MAKE_SHARED(PathFacade, PCGExData::FFacade, InPathIO)
+
+		const TSharedPtr<PCGExData::TBuffer<FVector>> ArriveWriter = PathFacade->GetWritable<FVector>(InArriveName, FVector::ZeroVector, true, PCGExData::EBufferInit::New);
+		const TSharedPtr<PCGExData::TBuffer<FVector>> LeaveWriter = PathFacade->GetWritable<FVector>(InLeaveName, FVector::ZeroVector, true, PCGExData::EBufferInit::New);
+
+		TPCGValueRange<FTransform> Transforms = InPathIO->GetOut()->GetTransformValueRange();
+
+		for (int32 i = 0; i < InNumPoints; i++)
+		{
+			FVector Arrive;
+			FVector Leave;
+			InFill(i, Transforms[i], Arrive, Leave);
+
+			ArriveWriter->SetValue(i, Arrive);
+			LeaveWriter->SetValue(i, Leave);
+		}
+
+		PathFacade->WriteFastest(InTaskManager);
 	}
 }
 
@@ -396,12 +426,45 @@ namespace PCGExClusters
 		}
 	}
 
+	bool FSpanPolyline::FitEnds(const FSpanStop* InStart, const FSpanStop* InEnd, const FSpanFitSettings& InSettings)
+	{
+		if (Points.IsEmpty())
+		{
+			return false;
+		}
+
+		const double BufferSquared = InSettings.TrimBuffer * InSettings.TrimBuffer;
+
+		if (InStart)
+		{
+			if (!InSettings.bTrim)
+			{
+				Points[0].Position += Points[0].Rotation.RotateVector(FVector::ForwardVector) * InStart->Radius;
+			}
+			else if (!PCGExChainNetworkGeometry::TrimEnd(Points, true, *InStart, InSettings.Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
+			{
+				return false;
+			}
+		}
+
+		if (InEnd)
+		{
+			if (!InSettings.bTrim)
+			{
+				Points.Last().Position += Points.Last().Rotation.RotateVector(FVector::BackwardVector) * InEnd->Radius;
+			}
+			else if (!PCGExChainNetworkGeometry::TrimEnd(Points, false, *InEnd, InSettings.Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
+			{
+				return false;
+			}
+		}
+
+		return Points.Num() >= 2;
+	}
+
 	bool FSpanPolyline::FitToJunctions(const FChainNetwork& InNetwork, const int32 InSpanIndex, const TConstArrayView<double> InArmRadii, const FSpanFitSettings& InSettings)
 	{
-		using PCGExChainNetworkGeometry::FBoundary;
-
 		const FChainSpan& Span = InNetwork.Spans[InSpanIndex];
-		const double BufferSquared = InSettings.TrimBuffer * InSettings.TrimBuffer;
 
 		if (Points.IsEmpty())
 		{
@@ -410,33 +473,20 @@ namespace PCGExClusters
 
 		if (!Span.bClosedLoop)
 		{
+			FSpanStop StartStop;
+			FSpanStop EndStop;
+
 			if (Span.StartArm != -1)
 			{
-				const FBoundary Boundary = PCGExChainNetworkGeometry::MakeBoundary(InNetwork, Span.StartArm, InArmRadii);
-				if (!InSettings.bTrim)
-				{
-					Points[0].Position += Points[0].Rotation.RotateVector(FVector::ForwardVector) * Boundary.Radius;
-				}
-				else if (!PCGExChainNetworkGeometry::TrimEnd(Points, true, Boundary, InSettings.Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
-				{
-					return false;
-				}
+				StartStop = PCGExChainNetworkGeometry::MakeStop(InNetwork, Span.StartArm, InArmRadii);
 			}
 
 			if (Span.EndArm != -1)
 			{
-				const FBoundary Boundary = PCGExChainNetworkGeometry::MakeBoundary(InNetwork, Span.EndArm, InArmRadii);
-				if (!InSettings.bTrim)
-				{
-					Points.Last().Position += Points.Last().Rotation.RotateVector(FVector::BackwardVector) * Boundary.Radius;
-				}
-				else if (!PCGExChainNetworkGeometry::TrimEnd(Points, false, Boundary, InSettings.Boundary, BufferSquared, InSettings.bInterpolateTangentLength, UpAxis))
-				{
-					return false;
-				}
+				EndStop = PCGExChainNetworkGeometry::MakeStop(InNetwork, Span.EndArm, InArmRadii);
 			}
 
-			return Points.Num() >= 2;
+			return FitEnds(Span.StartArm != -1 ? &StartStop : nullptr, Span.EndArm != -1 ? &EndStop : nullptr, InSettings);
 		}
 
 		if (Span.StartArm == -1 && Span.EndArm == -1)
@@ -452,23 +502,25 @@ namespace PCGExClusters
 			return Points.Num() >= 2;
 		}
 
+		const double BufferSquared = InSettings.TrimBuffer * InSettings.TrimBuffer;
+
 		if (Span.StartArm != -1)
 		{
 			// Point 0 sits on the junction's node: moving it onto the boundary cuts the first edge there.
-			Points[0].Position = PCGExChainNetworkGeometry::MakeBoundary(InNetwork, Span.StartArm, InArmRadii).GetSnap();
+			Points[0].Position = PCGExChainNetworkGeometry::GetSnap(PCGExChainNetworkGeometry::MakeStop(InNetwork, Span.StartArm, InArmRadii));
 			PCGExChainNetworkGeometry::ApplyBuffer(Points, true, BufferSquared);
 		}
 
 		if (Span.EndArm != -1)
 		{
 			// The last point is a node of its own, so the edge coming back gets a new point on the boundary.
-			const FBoundary Boundary = PCGExChainNetworkGeometry::MakeBoundary(InNetwork, Span.EndArm, InArmRadii);
-			const FVector Snap = Boundary.GetSnap();
+			const FSpanStop Stop = PCGExChainNetworkGeometry::MakeStop(InNetwork, Span.EndArm, InArmRadii);
+			const FVector Snap = PCGExChainNetworkGeometry::GetSnap(Stop);
 
 			FVector Heading = (Snap - Points.Last().Position).GetSafeNormal();
 			if (Heading.IsNearlyZero())
 			{
-				Heading = -Boundary.Direction;
+				Heading = -Stop.Direction;
 			}
 
 			FSpanPoint Crossing;
@@ -557,31 +609,16 @@ namespace PCGExClusters
 		const FName InLeaveName,
 		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager)
 	{
-		const int32 NumPoints = InTransforms.Num();
-		check(InArrive.Num() == NumPoints && InLeave.Num() == NumPoints);
+		check(InArrive.Num() == InTransforms.Num() && InLeave.Num() == InTransforms.Num());
 
-		PCGExPointArrayDataHelpers::SetNumPointsAllocated(InPathIO->GetOut(), NumPoints);
-		TPCGValueRange<FTransform> Transforms = InPathIO->GetOut()->GetTransformValueRange();
-
-		for (int32 i = 0; i < NumPoints; i++)
-		{
-			Transforms[i] = InTransforms[i];
-		}
-
-		Helpers::CleanupClusterData(InPathIO);
-
-		PCGEX_MAKE_SHARED(PathFacade, PCGExData::FFacade, InPathIO)
-
-		const TSharedPtr<PCGExData::TBuffer<FVector>> ArriveWriter = PathFacade->GetWritable<FVector>(InArriveName, FVector::ZeroVector, true, PCGExData::EBufferInit::New);
-		const TSharedPtr<PCGExData::TBuffer<FVector>> LeaveWriter = PathFacade->GetWritable<FVector>(InLeaveName, FVector::ZeroVector, true, PCGExData::EBufferInit::New);
-
-		for (int32 i = 0; i < NumPoints; i++)
-		{
-			ArriveWriter->SetValue(i, InArrive[i]);
-			LeaveWriter->SetValue(i, InLeave[i]);
-		}
-
-		PathFacade->WriteFastest(InTaskManager);
+		PCGExChainNetworkGeometry::WritePath(
+			InPathIO, InTransforms.Num(), InArriveName, InLeaveName, InTaskManager,
+			[&](const int32 Index, FTransform& OutTransform, FVector& OutArrive, FVector& OutLeave)
+			{
+				OutTransform = InTransforms[Index];
+				OutArrive = InArrive[Index];
+				OutLeave = InLeave[Index];
+			});
 	}
 
 	void WriteSpanPath(
@@ -591,26 +628,19 @@ namespace PCGExClusters
 		const FName InLeaveName,
 		const TSharedPtr<PCGExMT::FTaskManager>& InTaskManager)
 	{
-		const int32 NumPoints = InPoints.Num();
+		PCGExChainNetworkGeometry::WritePath(
+			InPathIO, InPoints.Num(), InArriveName, InLeaveName, InTaskManager,
+			[&](const int32 Index, FTransform& OutTransform, FVector& OutArrive, FVector& OutLeave)
+			{
+				const FSpanPoint& Point = InPoints[Index];
 
-		TArray<FTransform> Transforms;
-		TArray<FVector> Arrive;
-		TArray<FVector> Leave;
-		Transforms.SetNumUninitialized(NumPoints);
-		Arrive.SetNumUninitialized(NumPoints);
-		Leave.SetNumUninitialized(NumPoints);
+				// A Bezier handle is a third of the Hermite tangent a spline point stores, and both tangents run along travel.
+				const FVector Tangent = Point.Rotation.RotateVector(FVector::ForwardVector) * (3.0 * Point.TangentLength);
 
-		for (int32 i = 0; i < NumPoints; i++)
-		{
-			// A Bezier handle is a third of the Hermite tangent a spline point stores, and both tangents run along travel.
-			const FVector Tangent = InPoints[i].Rotation.RotateVector(FVector::ForwardVector) * (3.0 * InPoints[i].TangentLength);
-
-			Transforms[i] = FTransform(InPoints[i].Rotation, InPoints[i].Position);
-			Arrive[i] = Tangent;
-			Leave[i] = Tangent;
-		}
-
-		WriteTangentPath(InPathIO, Transforms, Arrive, Leave, InArriveName, InLeaveName, InTaskManager);
+				OutTransform = FTransform(Point.Rotation, Point.Position);
+				OutArrive = Tangent;
+				OutLeave = Tangent;
+			});
 	}
 
 	void WriteJunctionPath(const TSharedRef<PCGExData::FPointIO>& InPathIO, const TConstArrayView<FJunctionMouth> InMouths)
