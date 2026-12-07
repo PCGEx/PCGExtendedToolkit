@@ -57,7 +57,10 @@ public class PCGExCoreEditor : ModuleRules
 				// FPCGExModeToolkitBase re-registers the mode's primary tab through FAssetEditorModeUILayer.
 				"EditorFramework",
 				// FPCGExLevelViewportOverlayHost parents mode overlays onto SLevelViewport.
-				"LevelEditor"
+				"LevelEditor",
+				// PCGExAssetPickerMenu: the content browser's picker and the new-asset dialog.
+				"ContentBrowser",
+				"AssetTools"
 			}
 		);
 
