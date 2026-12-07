@@ -364,6 +364,9 @@ bool FPCGExPackActorDataElement::Boot(FPCGExContext* InContext) const
 	PCGEX_BIND_INSTANCED_FACTORY(Packer, UPCGExCustomActorDataPacker, PCGExPackActorData::SourceOverridesPacker)
 	PCGEX_VALIDATE_NAME_CONSUMABLE(Settings->ActorReferenceAttribute)
 
+	AActor* SettingsTargetActor = PCGExHelpers::ResolveObject_AnyThreadTpl(Settings->TargetActor);
+	Context->TargetActor = SettingsTargetActor ? SettingsTargetActor : Context->GetTargetActor(nullptr);
+
 	return true;
 }
 
@@ -426,6 +429,8 @@ namespace PCGExPackActorData
 		Packer->NumAddedComponents = 0;
 		Packer->WriteBuffers = MakeShared<PCGExData::TBufferHelper<PCGExData::EBufferHelperMode::Write>>(PointDataFacade);
 		Packer->ReadBuffers = MakeShared<PCGExData::TBufferHelper<PCGExData::EBufferHelperMode::Read>>(PointDataFacade);
+
+		Packer->TargetActor = Context->TargetActor.Get();
 
 		PointDataFacade->Source->bAllowEmptyOutput = !Settings->bOmitEmptyOutputs;
 
