@@ -182,6 +182,9 @@ struct FPCGExStagingSpawnSkinnedMeshesContext final : FPCGExPointsProcessorConte
 
 	FPCGCrc DependenciesCrc;
 
+	// Resolved once in Boot. Weak, so an actor destroyed mid-run reaches the processors as null.
+	TWeakObjectPtr<AActor> TargetActor;
+
 	/** Components created or reused this run, so an abort can release them. Appended from the main-thread spawn loops only. */
 	TArray<TWeakObjectPtr<UPCGManagedISKMComponent>> TouchedResources;
 
@@ -259,7 +262,7 @@ namespace PCGExStagingSpawnSkinnedMeshes
 		/** Main thread loop over partitions */
 		TSharedPtr<PCGExMT::FTimeSlicedMainThreadLoop> MainThreadLoop;
 
-		/** Resolved on the first spawn iteration */
+		/** The context's target actor, read on the first spawn iteration */
 		AActor* TargetActor = nullptr;
 
 		/** Set by the reuse check on the first spawn iteration: nothing is spawned, the previous components stay. */
@@ -299,7 +302,7 @@ namespace PCGExStagingSpawnSkinnedMeshes
 
 		void StartSpawnLoop();
 
-		/** Game thread: resolves the target actor and takes over the components a previous execution left, when nothing changed */
+		/** Game thread: reads the target actor and takes over the components a previous execution left, when nothing changed */
 		bool PrepareSpawn();
 		void SpawnPartition(int32 PartitionIndex);
 		void OnAllPartitionsVisited();

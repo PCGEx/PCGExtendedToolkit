@@ -292,6 +292,9 @@ bool FPCGExPathSplineMeshElement::Boot(FPCGExContext* InContext) const
 		PCGEX_VALIDATE_NAME(Settings->WeightAttributeName)
 	}
 
+	AActor* SettingsTargetActor = PCGExHelpers::ResolveObject_AnyThreadTpl(Settings->TargetActor);
+	Context->TargetActor = SettingsTargetActor ? SettingsTargetActor : Context->GetTargetActor(nullptr);
+
 	return true;
 }
 
@@ -896,9 +899,7 @@ namespace PCGExPathSplineMesh
 			PCGExHelpers::LoadBlockingTracked_AnyThread(MaterialPaths, Context);
 		} // TODO : Refactor this atrocity
 
-		// Processors run on workers with 2+ inputs: resolve a path copy, GC-guarded, never the shared settings pointer.
-		AActor* SettingsTargetActor = PCGExHelpers::ResolveObject_AnyThreadTpl(Settings->TargetActor);
-		TargetActor = SettingsTargetActor ? SettingsTargetActor : ExecutionContext->GetTargetActor(nullptr);
+		TargetActor = Context->TargetActor.Get();
 
 		// Each segment's slot derives from this input's.
 		SlotCrc = Context->GetSlotCrc(BatchIndex);

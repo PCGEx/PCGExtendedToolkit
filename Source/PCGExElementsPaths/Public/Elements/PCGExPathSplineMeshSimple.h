@@ -204,6 +204,9 @@ struct FPCGExPathSplineMeshSimpleContext final : FPCGExPathProcessorContext
 
 	FPCGExTangentsDetails Tangents;
 
+	// Resolved once in Boot. Weak, so an actor destroyed mid-run reaches the processors as null.
+	TWeakObjectPtr<AActor> TargetActor;
+
 	virtual void RegisterAssetDependencies() override;
 
 protected:
