@@ -54,6 +54,10 @@ protected:
 
 	virtual bool CanExecuteOnlyOnMainThread(FPCGContext* Context) const override;
 	virtual bool SupportsBasePointDataInputs(FPCGContext* InContext) const override;
+	virtual bool SupportsGPUResidentData(FPCGContext* InContext) const override;
+
+	/** False for elements that only use the GPU resource of their texture inputs: no CPU readback is requested for them. */
+	virtual bool ReadsTexturePixels() const { return true; }
 
 	/** Elements that populate FPCGContext::DynamicDependencies (ScheduleGraph + bIsPaused) from AdvanceWork
 	 *  must return false: the executor registers paused-task successors from the dependencies visible when
