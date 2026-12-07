@@ -160,6 +160,9 @@ bool FPCGExStagingSpawnSkinnedMeshesElement::Boot(FPCGExContext* InContext) cons
 		return false;
 	}
 
+	AActor* SettingsTargetActor = PCGExHelpers::ResolveObject_AnyThreadTpl(Settings->TargetActor);
+	Context->TargetActor = SettingsTargetActor ? SettingsTargetActor : Context->GetTypedExecutionTarget<AActor>();
+
 	return true;
 }
 
@@ -195,7 +198,7 @@ bool FPCGExStagingSpawnSkinnedMeshesElement::AdvanceWork(FPCGExContext* InContex
 
 	if (!Settings->PostProcessFunctionNames.IsEmpty())
 	{
-		AActor* TargetActor = Settings->TargetActor.Get() ? Settings->TargetActor.Get() : Context->GetTypedExecutionTarget<AActor>();
+		AActor* TargetActor = Context->TargetActor.Get();
 		if (TargetActor)
 		{
 			for (UFunction* Function : PCGExHelpers::FindUserFunctions(TargetActor->GetClass(), Settings->PostProcessFunctionNames, {UPCGExFunctionPrototypes::GetPrototypeWithNoParams()}, Context))
@@ -676,7 +679,7 @@ namespace PCGExStagingSpawnSkinnedMeshes
 
 	bool FProcessor::PrepareSpawn()
 	{
-		TargetActor = Settings->TargetActor.Get() ? Settings->TargetActor.Get() : ExecutionContext->GetTypedExecutionTarget<AActor>();
+		TargetActor = Context->TargetActor.Get();
 		if (!TargetActor)
 		{
 			PCGE_LOG_C(Error, GraphAndLog, ExecutionContext, FTEXT("Invalid target actor."));
