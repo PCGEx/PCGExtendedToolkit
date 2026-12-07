@@ -43,4 +43,14 @@ struct PCGEXFOUNDATIONS_API FPCGExSocket
 	/** Tag associated with this socket for filtering. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="!bManaged", HideEditConditionToggle))
 	FString Tag = TEXT("");
+
+	/** Bounds of the asset's cross-section at the socket, in the socket's own space: Y across, Z up, X flat. Invalid when it was not measured. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="!bManaged", HideEditConditionToggle))
+	FBox Section = FBox(ForceInit);
+
+	/** Half-width of the section about the socket: its further side across. Zero when it was not measured. */
+	double GetSectionHalfWidth() const
+	{
+		return Section.IsValid ? FMath::Max(FMath::Abs(Section.Min.Y), FMath::Abs(Section.Max.Y)) : 0;
+	}
 };
