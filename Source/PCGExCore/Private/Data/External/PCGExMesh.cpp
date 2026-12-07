@@ -226,6 +226,149 @@ namespace PCGExMesh
 		bIsValid = true;
 	}
 
+#pragma region Section
+
+	FBox GetSectionBounds(const int32 InNumTriangles, FGetTriangle InGetTriangle, const FVector& InLocation, const FQuat& InRotation, const double InDepth)
+	{
+		const FVector Forward = InRotation.GetAxisX();
+		const FVector Across = InRotation.GetAxisY();
+		const FVector Up = InRotation.GetAxisZ();
+		const FVector Origin = InLocation - Forward * InDepth;
+
+		// Where each triangle crosses the cut: X and Y hold its stretch across the socket, Z and W its stretch up.
+		TArray<FVector4> Stretches;
+
+		FVector Corners[3];
+		for (int32 TriangleIndex = 0; TriangleIndex < InNumTriangles; TriangleIndex++)
+		{
+			InGetTriangle(TriangleIndex, Corners[0], Corners[1], Corners[2]);
+
+			double Depths[3];
+			FVector2D Points[3];
+			for (int32 i = 0; i < 3; i++)
+			{
+				const FVector Offset = Corners[i] - Origin;
+				Depths[i] = FVector::DotProduct(Offset, Forward);
+				Points[i] = FVector2D(FVector::DotProduct(Offset, Across), FVector::DotProduct(Offset, Up));
+			}
+
+			FBox2D Stretch(ForceInit);
+			for (int32 i = 0; i < 3; i++)
+			{
+				const int32 Next = (i + 1) % 3;
+				if ((Depths[i] <= 0) != (Depths[Next] <= 0))
+				{
+					Stretch += FMath::Lerp(Points[i], Points[Next], Depths[i] / (Depths[i] - Depths[Next]));
+				}
+			}
+
+			if (Stretch.bIsValid)
+			{
+				Stretches.Emplace(Stretch.Min.X, Stretch.Max.X, Stretch.Min.Y, Stretch.Max.Y);
+			}
+		}
+
+		if (Stretches.IsEmpty())
+		{
+			return FBox(ForceInit);
+		}
+
+		Stretches.Sort([](const FVector4& A, const FVector4& B) { return A.X < B.X; });
+
+		// Stretches that touch across make one piece; the socket sits at zero.
+		const double Tolerance = InDepth * 0.1;
+		double BestDistance = TNumericLimits<double>::Max();
+		FVector4 Best = Stretches[0];
+
+		const auto ClosePiece = [&BestDistance, &Best](const FVector4& Piece)
+		{
+			const double Distance = Piece.X > 0 ? Piece.X : (Piece.Y < 0 ? -Piece.Y : 0);
+			if (Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				Best = Piece;
+			}
+		};
+
+		FVector4 Piece = Stretches[0];
+		for (int32 i = 1; i < Stretches.Num(); i++)
+		{
+			const FVector4& Stretch = Stretches[i];
+			if (Stretch.X <= Piece.Y + Tolerance)
+			{
+				Piece.Y = FMath::Max(Piece.Y, Stretch.Y);
+				Piece.Z = FMath::Min(Piece.Z, Stretch.Z);
+				Piece.W = FMath::Max(Piece.W, Stretch.W);
+				continue;
+			}
+
+			ClosePiece(Piece);
+			Piece = Stretch;
+		}
+		ClosePiece(Piece);
+
+		return FBox(FVector(0, Best.X, Best.Z), FVector(0, Best.Y, Best.W));
+	}
+
+	FBox GetBoxSectionBounds(const FBox& InBounds, const FVector& InLocation, const FQuat& InRotation)
+	{
+		const FVector Extent = InBounds.GetExtent();
+		const FVector Offset = InBounds.GetCenter() - InLocation;
+
+		// The box's shadow on one of the socket's axes, about the socket.
+		const auto Project = [&Extent, &Offset](const FVector& Axis, double& OutMin, double& OutMax)
+		{
+			const double Center = FVector::DotProduct(Offset, Axis);
+			const double Support = FMath::Abs(Axis.X) * Extent.X + FMath::Abs(Axis.Y) * Extent.Y + FMath::Abs(Axis.Z) * Extent.Z;
+			OutMin = Center - Support;
+			OutMax = Center + Support;
+		};
+
+		FVector Min = FVector::ZeroVector;
+		FVector Max = FVector::ZeroVector;
+		Project(InRotation.GetAxisY(), Min.Y, Max.Y);
+		Project(InRotation.GetAxisZ(), Min.Z, Max.Z);
+
+		return FBox(Min, Max);
+	}
+
+	FBox GetSocketSectionBounds(const UStaticMesh* InStaticMesh, const FVector& InLocation, const FQuat& InRotation)
+	{
+		if (!InStaticMesh)
+		{
+			return FBox(ForceInit);
+		}
+
+		const FBox Bounds = InStaticMesh->GetBoundingBox();
+
+		// LOD 0 of the render data: the fallback mesh when the mesh is Nanite. Only CPU-readable in a cooked build if the mesh allows it.
+		const FMeshData MeshData(InStaticMesh);
+		if (MeshData.bIsValid && MeshData.Positions->GetAllowCPUAccess())
+		{
+			const FPositionVertexBuffer& Positions = *MeshData.Positions;
+			const FIndexArrayView& Indices = MeshData.Indices;
+
+			const FBox Section = GetSectionBounds(
+				MeshData.NumTriangles(),
+				[&Positions, &Indices](const int32 InIndex, FVector& OutA, FVector& OutB, FVector& OutC)
+				{
+					OutA = FVector(Positions.VertexPosition(Indices[InIndex * 3]));
+					OutB = FVector(Positions.VertexPosition(Indices[InIndex * 3 + 1]));
+					OutC = FVector(Positions.VertexPosition(Indices[InIndex * 3 + 2]));
+				},
+				InLocation, InRotation, Bounds.GetSize().GetMax() * 0.01);
+
+			if (Section.IsValid)
+			{
+				return Section;
+			}
+		}
+
+		return GetBoxSectionBounds(Bounds, InLocation, InRotation);
+	}
+
+#pragma endregion
+
 	void FGeoMesh::MakeDual()
 	// Need triangulate first
 	{

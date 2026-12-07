@@ -74,7 +74,7 @@ struct PCGEXCOLLECTIONS_API FPCGExSmartCullingSettings
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, ClampMin=0, Units="cm"))
 	double BaseDistance = 3000;
 
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, InlineEditConditionToggle))
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, InlineEditConditionToggle, ScriptName="never_cull_above_enabled"))
 	bool bNeverCullAbove = false;
 
 	/** Entries of this size or more are never distance culled. */
