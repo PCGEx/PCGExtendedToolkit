@@ -12,18 +12,65 @@
 
 namespace PCGExTensorPhysicsField
 {
-	const FName SourceFieldActorsLabel = FName("Field Actors");
-
-	/** Immutable copies of the vector field commands the field actors sent to Chaos. Defined in the .cpp. */
 	class FFieldSnapshot;
 }
 
-UENUM()
-enum class EPCGExPhysicsFieldSource : uint8
+UENUM(meta=(Bitflags, UseEnumValuesAsMaskValuesInEditor="true"))
+enum class EPCGExPhysicsFieldCaptureFlags : uint8
 {
-	FieldActors = 0 UMETA(DisplayName = "Field Actors", ToolTip = "Play a hidden copy of each actor on the Field Actors pin and record the fields it sends. Same result in the editor and in a running game; each run spawns a short-lived private world."),
-	WorldFields = 1 UMETA(DisplayName = "World Fields", ToolTip = "Read the fields currently registered in the world the graph runs in: persistent fields and the ones sent during the last frame, from every field system. Cheap, and only a playing world has them; the Field Actors pin is not used."),
-	Auto        = 2 UMETA(DisplayName = "Auto", ToolTip = "Field Actors in an editor world, World Fields in a playing world (game or PIE)."),
+	None         = 0 UMETA(Hidden),
+	Construction = 1 << 0 UMETA(DisplayName = "Construction", ToolTip = "Fields the actor stores with Add Construction Field. Same in the editor and in a running game."),
+	Transient    = 1 << 1 UMETA(DisplayName = "Transient", ToolTip = "Fields the actor sent during the last frame with Add Transient Field. Only a playing world has them."),
+	Persistent   = 1 << 2 UMETA(DisplayName = "Persistent", ToolTip = "Fields the actor registered with Add Persistent Field. Only a playing world has them."),
+};
+
+ENUM_CLASS_FLAGS(EPCGExPhysicsFieldCaptureFlags)
+
+UENUM()
+enum class EPCGExPhysicsFieldTarget : uint8
+{
+	LinearForce    = 0 UMETA(DisplayName = "Linear Force", ToolTip = "Sample fields that target Linear Force."),
+	LinearVelocity = 1 UMETA(DisplayName = "Linear Velocity", ToolTip = "Sample fields that target Linear Velocity."),
+};
+
+USTRUCT(BlueprintType)
+struct FPCGExPhysicsFieldCaptureDetails
+{
+	GENERATED_BODY()
+
+	/** Which of the actors' fields to sample. A field found under several flags counts once. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable, Bitmask, BitmaskEnum="/Script/PCGExElementsTensors.EPCGExPhysicsFieldCaptureFlags"))
+	uint8 Capture = static_cast<uint8>(EPCGExPhysicsFieldCaptureFlags::Construction | EPCGExPhysicsFieldCaptureFlags::Transient | EPCGExPhysicsFieldCaptureFlags::Persistent);
+
+	/** The physics target to sample. Fields of one target add up; targets are never mixed. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
+	EPCGExPhysicsFieldTarget Target = EPCGExPhysicsFieldTarget::LinearForce;
+
+	/** Attribute on the Field Actors data holding the actor references (soft object path or string). Required. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
+	FName ActorReferenceAttribute = FName("ActorReference");
+
+	/** Normalize the summed field vector before Potency scales it. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
+	bool bNormalize = false;
+
+	/** A field counts at a probe when its own vector is longer than this (raw field units). */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, ClampMin=0))
+	double MinContribution = 1e-3;
+
+	/** Seconds since field creation given to time-dependent field nodes (Wave Scalar). */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
+	float EvaluationTime = 0;
+
+	/** Sample fields that contain a Random Vector node. Their value changes on every probe. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
+	bool bAllowRandomFields = false;
+
+	/** Suppress the warning emitted when a field actor gives no field of the Target. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Warnings and Errors", meta=(PCG_NotOverridable))
+	bool bQuietMissingFieldWarning = false;
+
+	bool Captures(const EPCGExPhysicsFieldCaptureFlags InFlag) const { return EnumHasAnyFlags(static_cast<EPCGExPhysicsFieldCaptureFlags>(Capture), InFlag); }
 };
 
 USTRUCT(BlueprintType)
@@ -35,48 +82,14 @@ struct FPCGExTensorPhysicsFieldConfig : public FPCGExTensorConfigBase
 		: FPCGExTensorConfigBase(false, true)
 	{
 	}
-
-	/** Where the fields come from. */
-	UPROPERTY()
-	EPCGExPhysicsFieldSource Source = EPCGExPhysicsFieldSource::FieldActors;
-
-	/** Attribute on the Field Actors data holding the actor references (soft object path or string). */
-	UPROPERTY()
-	FName ActorReferenceAttribute = FName("ActorReference");
-
-	/** Replace the summed vector's length with Normalized Length, keeping only its direction. */
-	UPROPERTY()
-	bool bNormalize = false;
-
-	/** Length of the tensor sample when Normalize is on. Potency is not applied then. */
-	UPROPERTY()
-	double NormalizedLength = 1;
-
-	/** A field contributes at a probe when its own vector is longer than this (raw field units). */
-	UPROPERTY()
-	double MinContribution = 1e-3;
-
-	/** Seconds since field creation passed to the field graph. Only time-dependent nodes (Wave Scalar) read it. */
-	UPROPERTY()
-	float EvaluationTime = 0;
-
-	/** Sample fields containing a Random Vector node. Their values change on every probe and every run. */
-	UPROPERTY()
-	bool bAllowRandomFields = true;
-
-	/** How long (game seconds) the hidden copy of a field actor is played while it has sent no field yet. */
-	UPROPERTY()
-	float MaxPlaySeconds = 5;
 };
 
-/**
- * Samples a snapshot of Chaos physics fields. Thread safe: the snapshot is immutable.
- */
 class FPCGExTensorPhysicsField : public PCGExTensorOperation
 {
 public:
 	FPCGExTensorPhysicsFieldConfig Config;
 	TSharedPtr<const PCGExTensorPhysicsField::FFieldSnapshot> Snapshot;
+	bool bNormalize = false;
 
 	virtual PCGExTensor::FTensorSample Sample(int32 InSeedIndex, const FTransform& InProbe) const override;
 };
@@ -91,26 +104,24 @@ public:
 	UPROPERTY()
 	FPCGExTensorPhysicsFieldConfig Config;
 
-	/** Owned copies of the fields, captured on the game thread when the node ran. */
+	UPROPERTY()
+	FPCGExPhysicsFieldCaptureDetails Details;
+
+	/** Plain copies of the captured field commands; holds no UObject. */
 	TSharedPtr<const PCGExTensorPhysicsField::FFieldSnapshot> Snapshot;
 
-	/** Game thread. Captures the fields from the configured source. False on a hard error (already logged). */
-	bool CaptureFields(FPCGExContext* InContext);
-
 	virtual TSharedPtr<PCGExTensorOperation> CreateOperation(FPCGExContext* InContext) const override;
+
+protected:
+	virtual bool WantsPreparation(FPCGExContext* InContext) override
+	{
+		return true;
+	}
+
+	virtual PCGExFactories::EPreparationResult InitInternalData(FPCGExContext* InContext) override;
 };
 
-/**
- * Samples the Chaos physics fields of field system actors as a tensor.
- * Works in the editor and in a running game. Source picks between playing the actors on the Field Actors pin
- * (described below) and reading the fields already registered in a playing world.
- * Takes actor references on its Field Actors pin and asks each actor what it sends to Chaos: a hidden copy of the
- * actor is played in a private world (BeginPlay, Tick, Delay) and the Linear Force and Linear Velocity vector fields
- * it dispatches are recorded. The actor's own settings decide the field; the node has none for it. The recorded
- * fields are then evaluated analytically per probe; the level is never played or simulated. Overlapping fields add
- * up. Probes no field reaches give no sample.
- */
-UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Tensors|Params", meta=(Keywords="chaos physics field system master field velocity force"))
+UCLASS(MinimalAPI, BlueprintType, ClassGroup = (Procedural), Category="PCGEx|Tensors|Params", meta=(PCGExNodeLibraryDoc="tensors/tensors/tensor-physics-field", Keywords="chaos physics field system master field velocity force"))
 class UPCGExCreateTensorPhysicsFieldSettings : public UPCGExTensorFactoryProviderSettings
 {
 	GENERATED_BODY()
@@ -118,53 +129,28 @@ class UPCGExCreateTensorPhysicsFieldSettings : public UPCGExTensorFactoryProvide
 public:
 	//~Begin UPCGSettings
 #if WITH_EDITOR
-	PCGEX_NODE_INFOS(TensorPhysicsField, "Tensor : Physics Field", "A tensor that samples Chaos physics fields (Linear Force and Linear Velocity): those of the field system actors plugged into Field Actors, as they are sent at play, or those live in a playing world. Fields are captured again every time the node runs.")
+	PCGEX_NODE_INFOS(TensorPhysicsField, "Tensor : Physics Field", "A tensor that samples the Chaos physics fields of the field system actors on Field Actors. Reads the fields the actors hold; nothing is played or simulated.")
 
 #endif
 	//~End UPCGSettings
 
+protected:
+	virtual TArray<FPCGPinProperties> InputPinProperties() const override;
+
+	/** Reads level actors PCG does not track. */
+	virtual bool IsCacheable() const override { return false; }
+
+public:
 	/** Base weight multiplier for this tensor. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
 	double TensorWeight = 1;
 
-	/** Where the fields come from: the actors on the Field Actors pin, or the fields live in a playing world. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable))
-	EPCGExPhysicsFieldSource Source = EPCGExPhysicsFieldSource::FieldActors;
-
-	/**
-	 * Attribute read from every data on the Field Actors pin: one actor reference per entry (point or attribute set row).
-	 * Type: soft object path, or string holding an actor path. Required.
-	 * "ActorReference" matches what Get Actor Data (Get Actor References mode) writes.
-	 */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, EditCondition="Source != EPCGExPhysicsFieldSource::WorldFields"))
-	FName ActorReferenceAttribute = FName("ActorReference");
-
-	/** Multiplies the summed field vector (raw field units, e.g. cm/s for velocity). */
+	/** Multiplies the summed field vector. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable))
 	double Potency = 1;
 
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_NotOverridable, InlineEditConditionToggle))
-	bool bNormalize = false;
-
-	/** Replace the summed vector's length with this, keeping only its direction. Potency is not applied then. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, DisplayName="Normalize", EditCondition="bNormalize"))
-	double NormalizedLength = 1;
-
-	/** A field contributes at a probe when its own vector is longer than this (raw field units). */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, AdvancedDisplay, meta=(PCG_Overridable, ClampMin=0))
-	double MinContribution = 1e-3;
-
-	/** Seconds since field creation passed to the field graph. Only time-dependent nodes (Wave Scalar) read it. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, AdvancedDisplay, meta=(PCG_Overridable))
-	float EvaluationTime = 0;
-
-	/** Sample fields containing a Random Vector node (e.g. a Master Field with noise). Their values change on every probe and every run. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, AdvancedDisplay, meta=(PCG_NotOverridable))
-	bool bAllowRandomFields = true;
-
-	/** How long (game seconds) the hidden copy of a field actor is played while it has sent no field yet. Raise it for fields activated after a longer delay. */
-	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, AdvancedDisplay, meta=(PCG_Overridable, ClampMin=0, EditCondition="Source != EPCGExPhysicsFieldSource::WorldFields"))
-	float MaxPlaySeconds = 5;
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, ShowOnlyInnerProperties))
+	FPCGExPhysicsFieldCaptureDetails Details;
 
 	/** Tensor mutations settings. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_Overridable, DisplayName="Sampling Mutations"))
@@ -174,10 +160,5 @@ public:
 	UPROPERTY(meta=(PCG_NotOverridable, HideInDetailPanel))
 	FPCGExTensorPhysicsFieldConfig Config;
 
-	virtual TArray<FPCGPinProperties> InputPinProperties() const override;
 	virtual UPCGExFactoryData* CreateFactory(FPCGExContext* InContext, UPCGExFactoryData* InFactory) const override;
-
-protected:
-	/** The output depends on level actors PCG does not track; capture again on every run. */
-	virtual bool IsCacheable() const override { return false; }
 };
