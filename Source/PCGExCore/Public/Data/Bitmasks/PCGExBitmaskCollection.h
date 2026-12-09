@@ -109,7 +109,8 @@ public:
 	TArray<FPCGExBitmaskCollectionEntry> Entries;
 
 protected:
-	UPROPERTY()
+	// Transient: the cache is never saved, so a saved flag would only make the file depend on whether it was built.
+	UPROPERTY(Transient)
 	bool bCacheNeedsRebuild = true;
 
 	TSharedPtr<PCGExBitmaskCollection::FCache> Cache;
