@@ -3,6 +3,8 @@
 
 #include "Details/Collections/PCGExCollectionEditorUtils.h"
 
+#include "Widgets/PCGExAssetPickerMenu.h"
+
 #include "ContentBrowserModule.h"
 #include "IContentBrowserSingleton.h"
 #include "Modules/ModuleManager.h"
@@ -70,24 +72,7 @@ namespace PCGExCollectionEditorUtils
 
 	TSharedRef<SWidget> MakeAssetPickerMenu(FAssetPickerConfig&& PickerConfig, const UClass* InAllowedClass)
 	{
-		PickerConfig.SelectionMode = ESelectionMode::Single;
-		PickerConfig.InitialAssetViewType = EAssetViewType::List;
-		PickerConfig.bAllowNullSelection = false;
-
-		if (InAllowedClass)
-		{
-			PickerConfig.Filter.bRecursiveClasses = true;
-			PickerConfig.Filter.ClassPaths.Add(InAllowedClass->GetClassPathName());
-		}
-
-		FContentBrowserModule& ContentBrowserModule = FModuleManager::LoadModuleChecked<FContentBrowserModule>("ContentBrowser");
-
-		return SNew(SBox)
-			.WidthOverride(380.f)
-			.HeightOverride(420.f)
-			[
-				ContentBrowserModule.Get().CreateAssetPicker(PickerConfig)
-			];
+		return PCGExAssetPickerMenu::MakePicker(MoveTemp(PickerConfig), InAllowedClass);
 	}
 
 	void GetAllConcreteEntryTypes(TArray<const UScriptStruct*>& OutTypes)

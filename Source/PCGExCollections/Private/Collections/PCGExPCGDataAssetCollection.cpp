@@ -91,6 +91,12 @@ bool FPCGExPCGDataAssetCollectionEntry::Validate(const UPCGExAssetCollection* Pa
 				return false;
 			}
 			break;
+		case EPCGExDataAssetEntrySource::Provided:
+			if (!ExportedDataAsset && ExternalExportedDataAsset.IsNull())
+			{
+				return false;
+			}
+			break;
 		default:
 			ensureMsgf(false, TEXT("Unhandled EPCGExDataAssetEntrySource"));
 			return false;
@@ -181,6 +187,31 @@ void FPCGExPCGDataAssetCollectionEntry::ResetExport(const UPCGExAssetCollection*
 	Staging.Bounds = FBox(ForceInit);
 	Staging.Path = FSoftObjectPath();
 	ResetEditorContributions();
+}
+
+bool FPCGExPCGDataAssetCollectionEntry::StageKeptExport(const UPCGExAssetCollection* OwningCollection)
+{
+	// External storage nulls the hard refs on save: the host's rebuild needs the kept export live.
+	if (!ExportedDataAsset && !ExternalExportedDataAsset.IsNull())
+	{
+		PCGExHelpers::LoadBlocking_AnyThreadTpl(ExternalExportedDataAsset);
+		ExportedDataAsset = ExternalExportedDataAsset.Get();
+		if (ExportedDataAsset)
+		{
+			PCGExPCGDataAssetCollectionInternal::LoadBackExternalSlots(EmbeddedSlots);
+		}
+	}
+
+	if (!ExportedDataAsset)
+	{
+		ClearManagedSockets();
+		ResetExport(OwningCollection);
+		return false;
+	}
+
+	// Sockets stay as the export left them: they were measured on the same subtree.
+	Staging.Path = FSoftObjectPath(ExportedDataAsset);
+	return true;
 }
 
 UPCGExAssetCollection* FPCGExPCGDataAssetCollectionEntry::FindEmbeddedCollection(const FName SlotId) const
@@ -446,30 +477,10 @@ void FPCGExPCGDataAssetCollectionEntry::UpdateStaging(const UPCGExAssetCollectio
 				// An unreachable source keeps the last export, sockets included: the actor is usually
 				// unreachable only because its level is closed, and an empty module is worse than a
 				// stale one. A deleted actor is the author's to fix -- the warning names it.
-
-				// External storage nulls the hard refs on save: the host's rebuild needs the kept export live.
-				if (!ExportedDataAsset && !ExternalExportedDataAsset.IsNull())
-				{
-					PCGExHelpers::LoadBlocking_AnyThreadTpl(ExternalExportedDataAsset);
-					ExportedDataAsset = ExternalExportedDataAsset.Get();
-					if (ExportedDataAsset)
-					{
-						PCGExPCGDataAssetCollectionInternal::LoadBackExternalSlots(EmbeddedSlots);
-					}
-				}
-
+				const bool bKept = StageKeptExport(OwningCollection);
 				UE_LOG(LogPCGEx, Warning,
 				       TEXT("Actor-sourced PCGDataAsset entry: %s -- %s."),
-				       *Failure, ExportedDataAsset ? TEXT("keeping the previous export") : TEXT("no previous export, entry stages nothing"));
-				if (ExportedDataAsset)
-				{
-					Staging.Path = FSoftObjectPath(ExportedDataAsset);
-				}
-				else
-				{
-					ClearManagedSockets();
-					ResetExport(OwningCollection);
-				}
+				       *Failure, bKept ? TEXT("keeping the previous export") : TEXT("no previous export, entry stages nothing"));
 				break;
 			}
 
@@ -510,6 +521,20 @@ void FPCGExPCGDataAssetCollectionEntry::UpdateStaging(const UPCGExAssetCollectio
 		PCGExHelpers::SafeReleaseHandle(Handle);
 		break;
 	}
+	case EPCGExDataAssetEntrySource::Provided:
+	{
+		// Nothing to resolve here: the owner exports into the entry (EDITOR_ExportFromActorSubtree).
+		if (!UPCGExPCGDataAssetCollection::HostSupportsDataAssetMachinery(OwningCollection))
+		{
+			UE_LOG(LogPCGEx, Warning, TEXT("Provided PCGDataAsset entry is hosted by a collection without the level-export machinery -- entry skipped."));
+			ClearManagedSockets();
+			ResetExport(OwningCollection);
+			break;
+		}
+
+		StageKeptExport(OwningCollection);
+		break;
+	}
 	default:
 		ensureMsgf(false, TEXT("Unhandled EPCGExDataAssetEntrySource"));
 		ClearManagedSockets();
@@ -535,6 +560,9 @@ void FPCGExPCGDataAssetCollectionEntry::SetAssetPath(const FSoftObjectPath& InPa
 	case EPCGExDataAssetEntrySource::Actor:
 		SourceActor = TSoftObjectPtr<AActor>(InPath);
 		break;
+	case EPCGExDataAssetEntrySource::Provided:
+		// No source to point anywhere: the owner exports into the entry.
+		break;
 	default:
 		ensureMsgf(false, TEXT("Unhandled EPCGExDataAssetEntrySource"));
 		break;
@@ -547,7 +575,7 @@ void FPCGExPCGDataAssetCollectionEntry::EDITOR_Sanitize()
 	FPCGExAssetCollectionEntry::EDITOR_Sanitize();
 
 	// Only the export-backed sources carry an embedded asset.
-	if (Source != EPCGExDataAssetEntrySource::Level && Source != EPCGExDataAssetEntrySource::Actor)
+	if (Source == EPCGExDataAssetEntrySource::DataAsset)
 	{
 		ExportedDataAsset = nullptr;
 		for (FPCGExExportCollectionSlot& Slot : EmbeddedSlots)
@@ -556,6 +584,20 @@ void FPCGExPCGDataAssetCollectionEntry::EDITOR_Sanitize()
 		}
 		ResetEditorContributions();
 	}
+}
+
+bool FPCGExPCGDataAssetCollectionEntry::EDITOR_ExportFromActorSubtree(const UPCGExAssetCollection* OwningCollection, AActor* Root)
+{
+	if (!ensure(Source == EPCGExDataAssetEntrySource::Provided) || !Root
+		|| !UPCGExPCGDataAssetCollection::HostSupportsDataAssetMachinery(OwningCollection))
+	{
+		return false;
+	}
+
+	// The exporter, the bounds evaluators and the socket scan all read live component state.
+	PCGExHelpers::EnsureWorldTransformsCurrent(Root->GetWorld());
+	ClearManagedSockets();
+	return ExportFromSource(OwningCollection, FPCGExLevelExportSource::FromActorSubtree(Root));
 }
 
 void FPCGExPCGDataAssetCollectionEntry::EDITOR_OnCopied(const FPCGExAssetCollectionEntry* Original)
@@ -629,6 +671,9 @@ void FPCGExPCGDataAssetCollectionEntry::EDITOR_GetSourceAssetPaths(TSet<FSoftObj
 	case EPCGExDataAssetEntrySource::Actor:
 		SourcePath = SourceActor.ToSoftObjectPath();
 		break;
+	case EPCGExDataAssetEntrySource::Provided:
+		// No source asset: the owner decides when the export is stale.
+		break;
 	default:
 		ensureMsgf(false, TEXT("Unhandled EPCGExDataAssetEntrySource"));
 		break;
@@ -655,6 +700,7 @@ FSoftObjectPath FPCGExPCGDataAssetCollectionEntry::EDITOR_GetThumbnailAssetPath(
 		return DataAsset.ToSoftObjectPath();
 	case EPCGExDataAssetEntrySource::Level:
 	case EPCGExDataAssetEntrySource::Actor:
+	case EPCGExDataAssetEntrySource::Provided:
 		// A level someone captured a thumbnail for shows that instead: the export render only draws loose meshes,
 		// and a closed level has no other picture (the engine's world renderer is off by default).
 		if (Source == EPCGExDataAssetEntrySource::Level && PCGExCollections::HasStoredThumbnail(Level.ToSoftObjectPath()))
@@ -692,6 +738,9 @@ FSoftObjectPath FPCGExPCGDataAssetCollectionEntry::EDITOR_GetActivationAssetPath
 		return Level.ToSoftObjectPath();
 	case EPCGExDataAssetEntrySource::Actor:
 		return SourceActor.ToSoftObjectPath().GetWithoutSubPath();
+	case EPCGExDataAssetEntrySource::Provided:
+		// Nothing authored it that this entry can name.
+		return FSoftObjectPath();
 	default:
 		ensureMsgf(false, TEXT("Unhandled EPCGExDataAssetEntrySource"));
 		return FSoftObjectPath();
@@ -735,6 +784,9 @@ FString FPCGExPCGDataAssetCollectionEntry::EDITOR_GetDisplayName() const
 			const FString LevelName = ActorPath.GetAssetName();
 			return ActorName.IsEmpty() ? LevelName : FString::Printf(TEXT("%s / %s"), *LevelName, *ActorName);
 		}
+	case EPCGExDataAssetEntrySource::Provided:
+		// The owner names the entry through its category and grammar symbol.
+		return FString();
 	default:
 		ensureMsgf(false, TEXT("Unhandled EPCGExDataAssetEntrySource"));
 		return FString();

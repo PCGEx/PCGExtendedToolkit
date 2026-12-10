@@ -96,11 +96,16 @@ public:
 	virtual void Cleanup() override
 	{
 		InputActors.Empty();
+		TargetActor = nullptr;
 		Super::Cleanup();
 	}
 
 	UPROPERTY(BlueprintReadOnly, Category = "PCGEx|Inputs")
 	TArray<TObjectPtr<AActor>> InputActors;
+
+	/** The node's Target Actor, or the actor owning the PCG component when none is set. Valid from Initialize onward. */
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "PCGEx|Inputs")
+	TObjectPtr<AActor> TargetActor;
 
 	TSet<FSoftObjectPath> RequiredAssetsPaths;
 
@@ -660,6 +665,10 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_Overridable))
 	FName ActorReferenceAttribute = FName(TEXT("ActorReference"));
 
+	/** Actor handed to the packer as its Target Actor. Left empty, it is the actor owning the PCG component. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_Overridable))
+	TSoftObjectPtr<AActor> TargetActor;
+
 	/** Builder instance. */
 	UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = Settings, Instanced, meta = (PCG_Overridable, NoResetToDefault, ShowOnlyInnerProperties))
 	TObjectPtr<UPCGExCustomActorDataPacker> Packer;
@@ -690,6 +699,9 @@ struct FPCGExPackActorDataContext final : FPCGExPointsProcessorContext
 {
 	friend class FPCGExPackActorDataElement;
 	UPCGExCustomActorDataPacker* Packer = nullptr;
+
+	// Resolved once in Boot. Weak, so an actor destroyed mid-run reaches the packers as null.
+	TWeakObjectPtr<AActor> TargetActor;
 
 protected:
 	PCGEX_ELEMENT_BATCH_POINT_DECL

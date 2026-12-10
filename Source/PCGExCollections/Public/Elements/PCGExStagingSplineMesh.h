@@ -243,6 +243,9 @@ struct FPCGExPathSplineMeshContext final : FPCGExPathProcessorContext
 
 	const UPCGExSelectorFactoryData* SelectorFactory = nullptr;
 
+	// Resolved once in Boot. Weak, so an actor destroyed mid-run reaches the processors as null.
+	TWeakObjectPtr<AActor> TargetActor;
+
 protected:
 	PCGEX_ELEMENT_BATCH_POINT_DECL
 };

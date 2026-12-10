@@ -222,10 +222,11 @@ namespace PCGExClusters
 				const bool bOriginalSeedIsBreakpoint = BreakpointsRef.IsValidIndex(OriginalSeedPI) && BreakpointsRef[OriginalSeedPI];
 				bool bSegmentStartIsBreakpoint = bOriginalSeedIsBreakpoint;
 
-				// For closed loops where the seed is NOT a breakpoint, the seed is an arbitrary
-				// binary node -- not a structural endpoint. We need to merge the first and last
-				// emitted segments to rejoin the chain across that arbitrary split point.
-				const bool bNeedsMerge = SourceChain->bIsClosedLoop && !bOriginalSeedIsBreakpoint;
+				// A loop whose seed is no breakpoint was not ended on its seed by anything upstream. A binary seed is an
+				// arbitrary place on the loop: the first and last emitted segments are rejoined across it. A complex seed is
+				// a real end, where chains stop: the two segments stay apart.
+				const bool bLoopOnPlainSeed = SourceChain->bIsClosedLoop && !bOriginalSeedIsBreakpoint;
+				const bool bNeedsMerge = bLoopOnPlainSeed && Cluster->GetNode(SourceChain->Seed.Node)->IsBinary();
 				int32 FirstEmittedIndex = -1;
 
 				for (int32 i = 0; i < WalkLinks.Num(); i++)
@@ -294,7 +295,7 @@ namespace PCGExClusters
 						MergedChain->FixUniqueHash();
 						OutChains[FirstEmittedIndex] = MergedChain;
 					}
-					else if (bNeedsMerge)
+					else if (bLoopOnPlainSeed && FirstEmittedIndex < 0)
 					{
 						// Closed loop with no breakpoints in any link -- pass through unchanged
 						OutChains.Add(SourceChain);

@@ -200,6 +200,9 @@ bool FPCGExPathSplineMeshSimpleElement::Boot(FPCGExContext* InContext) const
 		}
 	}
 
+	AActor* SettingsTargetActor = PCGExHelpers::ResolveObject_AnyThreadTpl(Settings->TargetActor);
+	Context->TargetActor = SettingsTargetActor ? SettingsTargetActor : Context->GetTargetActor(nullptr);
+
 	return true;
 }
 
@@ -469,9 +472,7 @@ namespace PCGExPathSplineMeshSimple
 			return;
 		}
 
-		// Processors run on workers with 2+ inputs: resolve a path copy, GC-guarded, never the shared settings pointer.
-		AActor* SettingsTargetActor = PCGExHelpers::ResolveObject_AnyThreadTpl(Settings->TargetActor);
-		TargetActor = SettingsTargetActor ? SettingsTargetActor : ExecutionContext->GetTargetActor(nullptr);
+		TargetActor = Context->TargetActor.Get();
 		PCGExClusters::Helpers::AppendSavedTags(PointDataFacade->Source->Tags->Flatten(), DataTags);
 
 		// Each segment's slot derives from this input's.
