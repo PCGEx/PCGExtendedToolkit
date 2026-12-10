@@ -1,5 +1,6 @@
 // Copyright 2026 Timothé Lapetite and contributors
 // Released under the MIT license https://opensource.org/license/MIT/
+// * 03/12/26 Max Harris Added Chaos and FieldSystemEngine dependencies for Tensor : Physics Field
 
 using System;
 using System.IO;
@@ -55,6 +56,8 @@ public class PCGExElementsTensors : ModuleRules
 			{
 				"PhysicsCore",
 				"GeometryCore",
+				"Chaos",
+				"FieldSystemEngine",
 			}
 		);
 

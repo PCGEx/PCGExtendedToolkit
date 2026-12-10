@@ -31,6 +31,7 @@ enum class EPCGExDataAssetEntrySource : uint8
 	DataAsset = 0 UMETA(DisplayName = "Data Asset", ToolTip="Reference an existing PCGDataAsset", ActionIcon="PCGDA_DataAsset"),
 	Level     = 1 UMETA(DisplayName = "Level", ToolTip="Export a level to an embedded PCGDataAsset", ActionIcon="PCGDA_Level"),
 	Actor     = 2 UMETA(DisplayName = "Actor", ToolTip="Export an actor's attached subtree, as if it were a level, to an embedded PCGDataAsset. Points are relative to the actor.", ActionIcon="PCGDA_Actor"),
+	Provided  = 3 UMETA(Hidden, DisplayName = "Provided", ToolTip="The entry's owner exports an actor subtree into it. There is no source to pick, and staging keeps the last export."),
 };
 
 /**
@@ -172,6 +173,13 @@ struct PCGEXCOLLECTIONS_API FPCGExPCGDataAssetCollectionEntry : public FPCGExAss
 
 	/** Named after the authored source, never the export: the data asset, the level, or "Level / Actor". */
 	virtual FString EDITOR_GetDisplayName() const override;
+
+	/**
+	 * Provided source only: exports Root's attached subtree into this entry, as an Actor source would.
+	 * Root only has to be live for the call, in any world; the entry keeps the export until the next call.
+	 * The host folds it into its shared slots on its next staging rebuild, which the caller still owes.
+	 */
+	bool EDITOR_ExportFromActorSubtree(const UPCGExAssetCollection* OwningCollection, AActor* Root);
 #endif
 
 	/** Embedded per-entry slot collection by id, or null. Legacy accessor for the actor slot: FindEmbeddedSlot(Actors). */
@@ -188,6 +196,9 @@ private:
 
 	/** Staging + embedded export back to "nothing" -- a failed or impossible export. */
 	void ResetExport(const UPCGExAssetCollection* OwningCollection);
+
+	/** Stages the export the entry already holds, loading an externalized one back. False, and reset, when it holds none. */
+	bool StageKeptExport(const UPCGExAssetCollection* OwningCollection);
 };
 
 /** Concrete collection for UPCGDataAsset references with optional level-sourced entries.

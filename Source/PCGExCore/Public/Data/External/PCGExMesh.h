@@ -69,6 +69,22 @@ namespace PCGExMesh
 		}
 	};
 
+	/** Fills the three corners of triangle InIndex. */
+	using FGetTriangle = TFunctionRef<void(int32 InIndex, FVector& OutA, FVector& OutB, FVector& OutC)>;
+
+	/**
+	 * Bounds of a mesh's cross-section at a socket, in the socket's own space: Y across, Z up, X flat. The mesh is cut InDepth
+	 * behind the socket; of the pieces the cut leaves across, the one the socket sits in counts, else the nearest. Invalid when
+	 * the cut misses the mesh.
+	 */
+	PCGEXCORE_API FBox GetSectionBounds(int32 InNumTriangles, FGetTriangle InGetTriangle, const FVector& InLocation, const FQuat& InRotation, double InDepth);
+
+	/** The same bounds for a box: all of it, as seen across and up from the socket. */
+	PCGEXCORE_API FBox GetBoxSectionBounds(const FBox& InBounds, const FVector& InLocation, const FQuat& InRotation);
+
+	/** Section of a static mesh at one of its sockets: cut just behind the socket, else taken from its box. Invalid without a mesh. */
+	PCGEXCORE_API FBox GetSocketSectionBounds(const UStaticMesh* InStaticMesh, const FVector& InLocation, const FQuat& InRotation);
+
 	class PCGEXCORE_API FGeoMesh : public TSharedFromThis<FGeoMesh>
 	{
 	public:

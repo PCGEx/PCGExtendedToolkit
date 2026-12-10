@@ -1605,6 +1605,20 @@ bool FPCGExPropertySchemaCollection::ReconcileImportOverrides(const TArray<FPCGE
 
 	bChanged |= ImportOverrides.SyncToSchema(ImportedOnlySchema);
 
+#if WITH_EDITOR
+	// A kept value mirrors its declaration's id like its name: the engine's component instance data carries neither
+	// across a construction script rerun. Healed in place and not reported, which would dirty every host on load.
+	for (int32 i = 0; i < ImportOverrides.Overrides.Num() && i < ImportedOnlySchema.Num(); ++i)
+	{
+		FPCGExProperty* Row = ImportOverrides.Overrides[i].GetPropertyMutable();
+		const FPCGExProperty* Declared = ImportedOnlySchema[i].GetPtr<FPCGExProperty>();
+		if (Row && Declared && ImportOverrides.Overrides[i].Value.GetScriptStruct() == ImportedOnlySchema[i].GetScriptStruct())
+		{
+			Row->HeaderId = Declared->HeaderId;
+		}
+	}
+#endif
+
 #if WITH_EDITORONLY_DATA
 	// Rows are parallel to the imports-only schema now: authored patch carriers follow their declaration too.
 	for (int32 i = 0; i < ImportOverrides.Overrides.Num() && i < ImportedOnlySchema.Num(); ++i)

@@ -8,6 +8,7 @@
 #include "Core/PCGExSettings.h"
 #include "Factories/PCGExInstancedFactory.h"
 #include "Helpers/PCGExArrayHelpers.h"
+#include "Helpers/PCGExTextureReadback.h"
 #include "Helpers/PCGSettingsHelpers.h"
 #include "Types/PCGExTypeOpsString.h"
 
@@ -18,6 +19,12 @@ bool IPCGExElement::PrepareDataInternal(FPCGContext* Context) const
 	TRACE_CPUPROFILER_EVENT_SCOPE(IPCGExElement::PrepareDataInternal)
 
 	check(Context);
+
+	// Where the engine's own readback would run, so pixels are in before Boot. No-op when the engine ran it (GPU proxy input).
+	if (ReadsTexturePixels() && !PCGExTextureReadback::RequestPending(Context))
+	{
+		return false;
+	}
 
 	FPCGExContext* InContext = static_cast<FPCGExContext*>(Context);
 
@@ -248,6 +255,12 @@ bool IPCGExElement::CanExecuteOnlyOnMainThread(FPCGContext* Context) const
 bool IPCGExElement::SupportsBasePointDataInputs(FPCGContext* InContext) const
 {
 	return true;
+}
+
+bool IPCGExElement::SupportsGPUResidentData(FPCGContext* InContext) const
+{
+	// Skips the engine's texture readback, which PrepareDataInternal runs instead. GPU proxy data still needs the engine's conversion.
+	return !PCGExTextureReadback::HasGPUProxyInput(InContext);
 }
 
 bool IPCGExElement::ExecuteInternal(FPCGContext* Context) const
