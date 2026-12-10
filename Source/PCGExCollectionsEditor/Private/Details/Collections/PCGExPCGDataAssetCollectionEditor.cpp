@@ -136,6 +136,8 @@ TSharedRef<SWidget> FPCGExPCGDataAssetCollectionEditor::BuildTilePickerWidget(
 						return INVTEXT("Level");
 					case EPCGExDataAssetEntrySource::Actor:
 						return INVTEXT("Actor");
+					case EPCGExDataAssetEntrySource::Provided:
+						return INVTEXT("Provided");
 					default:
 						return INVTEXT("Data Asset");
 					}

@@ -1317,8 +1317,10 @@ public:
 
 	/** Content digest of an entry's source packages, from the registry's cached PackageSavedHash --
 	 *  loads nothing. A level the entry reads actors from also folds in its external actor packages.
-	 *  0 = "cannot determine" (partial resolve, registry still gathering, actor in a World Partition level). */
-	static uint64 EDITOR_ComputeEntrySourceFingerprint(const FPCGExAssetCollectionEntry* InEntry, FSourceFingerprintCache* Cache = nullptr);
+	 *  0 = "cannot determine" (partial resolve, registry still gathering, actor in a World Partition level).
+	 *  bLoadedMustMatch is for a caller that just staged from the loaded sources: it also answers 0 when a loaded
+	 *  source package was read from other bytes than the registry's, and is game thread only. */
+	static uint64 EDITOR_ComputeEntrySourceFingerprint(const FPCGExAssetCollectionEntry* InEntry, FSourceFingerprintCache* Cache = nullptr, bool bLoadedMustMatch = false);
 
 	/** Sync PropertyOverrides in all entries to match CollectionProperties schema */
 	void SyncPropertyOverridesToEntries();
@@ -1650,7 +1652,8 @@ protected:
 	 */
 	bool BuildCacheFromEntryPtrs(TConstArrayView<FPCGExAssetCollectionEntry*> InEntries);
 
-	UPROPERTY()
+	// Transient: the cache is never saved, so a saved flag would only make the file depend on whether it was built.
+	UPROPERTY(Transient)
 	bool bCacheNeedsRebuild = true;
 
 	TSharedPtr<PCGExAssetCollection::FCache> Cache;

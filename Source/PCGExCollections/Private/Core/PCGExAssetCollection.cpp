@@ -2865,9 +2865,9 @@ namespace PCGExAssetCollectionFingerprint
 	}
 }
 
-uint64 UPCGExAssetCollection::EDITOR_ComputeEntrySourceFingerprint(const FPCGExAssetCollectionEntry* InEntry, FSourceFingerprintCache* Cache)
+uint64 UPCGExAssetCollection::EDITOR_ComputeEntrySourceFingerprint(const FPCGExAssetCollectionEntry* InEntry, FSourceFingerprintCache* Cache, const bool bLoadedMustMatch)
 {
-	return PCGExAssetCollectionFingerprint::Compute(InEntry, Cache, /*bLoadedMustMatch=*/ false);
+	return PCGExAssetCollectionFingerprint::Compute(InEntry, Cache, bLoadedMustMatch);
 }
 
 int32 UPCGExAssetCollection::EDITOR_RebuildStaleEntries()
