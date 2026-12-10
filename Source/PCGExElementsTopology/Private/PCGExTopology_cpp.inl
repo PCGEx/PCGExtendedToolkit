@@ -4,6 +4,7 @@
 #include "PCGExTopology.h"
 
 #include "PCGComponent.h"
+#include "UDynamicMesh.h"
 #include "GeometryScript/MeshNormalsFunctions.h"
 #include "GeometryScript/MeshRepairFunctions.h"
 
@@ -13,6 +14,7 @@
 #include "Data/PCGExPointIO.h"
 #include "Data/Utils/PCGExDataPreloader.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "DynamicMesh/MeshNormals.h"
 #include "Paths/PCGExPath.h"
 
 void FPCGExTopologyDetails::PostProcessMesh(const TObjectPtr<UDynamicMesh>& InDynamicMesh) const
@@ -23,7 +25,25 @@ void FPCGExTopologyDetails::PostProcessMesh(const TObjectPtr<UDynamicMesh>& InDy
 	}
 	if (bComputeNormals)
 	{
-		UGeometryScriptLibrary_MeshNormalsFunctions::RecomputeNormals(InDynamicMesh, NormalsOptions);
+		// Not UGeometryScriptLibrary_MeshNormalsFunctions::RecomputeNormals: it does exactly this, but warns on an
+		// empty normal overlay first, and topology builders never write normals.
+		InDynamicMesh->EditMesh([&](UE::Geometry::FDynamicMesh3& InMesh)
+		{
+			if (!InMesh.HasAttributes())
+			{
+				InMesh.EnableAttributes();
+			}
+
+			UE::Geometry::FDynamicMeshNormalOverlay* NormalOverlay = InMesh.Attributes()->PrimaryNormals();
+			if (NormalOverlay->ElementCount() == 0)
+			{
+				NormalOverlay->CreatePerVertex(0.0f);
+			}
+
+			UE::Geometry::FMeshNormals MeshNormals(&InMesh);
+			MeshNormals.RecomputeOverlayNormals(NormalOverlay, NormalsOptions.bAreaWeighted, NormalsOptions.bAngleWeighted);
+			MeshNormals.CopyToOverlay(NormalOverlay, false);
+		}, EDynamicMeshChangeType::GeneralEdit, EDynamicMeshAttributeChangeFlags::Unknown, false);
 	}
 	if (bFlipNormals)
 	{
