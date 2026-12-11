@@ -24,9 +24,9 @@ namespace PCGExTextureReadback
 	}
 
 	// Not PCGHelpers::ExecuteOnGameThread: it runs inline on the game thread, so the task would be picked again at once.
-	void WakeOnNextTick(const TWeakPtr<FPCGContextHandle>& InTaskHandle)
+	void WakeOnNextTick(FPCGContext* InTaskContext)
 	{
-		TFunction<void()> Wake = [InTaskHandle]()
+		TFunction<void()> Wake = [InTaskHandle = InTaskContext->GetOrCreateHandle()]()
 		{
 			if (const TSharedPtr<FPCGContextHandle> SharedHandle = InTaskHandle.Pin())
 			{
@@ -37,7 +37,8 @@ namespace PCGExTextureReadback
 			}
 		};
 
-		if (UPCGExSubSystem* Subsystem = UPCGExSubSystem::GetSubsystemForCurrentWorld())
+		// The task's own world: a wake queued on another world's subsystem is lost if that world ends first.
+		if (UPCGExSubSystem* Subsystem = UPCGExSubSystem::GetSubsystemForContext(InTaskContext))
 		{
 			Subsystem->RegisterBeginTickAction(MoveTemp(Wake));
 		}
@@ -98,7 +99,7 @@ namespace PCGExTextureReadback
 			{
 				// Paused, not just unfinished: the executor re-runs an unfinished game thread task until its tick budget is spent.
 				TaskContext->bIsPaused = true;
-				WakeOnNextTick(TaskContext->GetOrCreateHandle());
+				WakeOnNextTick(TaskContext);
 			}
 
 			return bAllComplete;

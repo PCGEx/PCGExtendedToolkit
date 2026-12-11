@@ -463,7 +463,8 @@ namespace PCGExWaitForPCGData
 
 			StartTime = Context->GetWorld()->GetTimeSeconds();
 
-			PCGEX_SUBSYSTEM
+			UPCGExSubSystem* PCGExSubsystem = UPCGExSubSystem::GetSubsystemForContext(Context);
+			check(PCGExSubsystem)
 			PCGExSubsystem->RegisterBeginTickAction([WeakThis = TWeakPtr<FComponentDiscovery>(SharedThis(this))]()
 			{
 				if (TSharedPtr<FComponentDiscovery> This = WeakThis.Pin())
@@ -516,7 +517,8 @@ namespace PCGExWaitForPCGData
 		{
 			if (Context->GetWorld()->GetTimeSeconds() - StartTime < TimeoutConfig.WaitForActorTimeout)
 			{
-				PCGEX_SUBSYSTEM
+				UPCGExSubSystem* PCGExSubsystem = UPCGExSubSystem::GetSubsystemForContext(Context);
+				check(PCGExSubsystem)
 				PCGExSubsystem->RegisterBeginTickAction([WeakThis = TWeakPtr<FComponentDiscovery>(SharedThis(this))]()
 				{
 					if (TSharedPtr<FComponentDiscovery> This = WeakThis.Pin())
@@ -555,7 +557,8 @@ namespace PCGExWaitForPCGData
 
 		StartTime = Context->GetWorld()->GetTimeSeconds();
 
-		PCGEX_SUBSYSTEM
+		UPCGExSubSystem* PCGExSubsystem = UPCGExSubSystem::GetSubsystemForContext(Context);
+		check(PCGExSubsystem)
 		PCGExSubsystem->RegisterBeginTickAction([WeakThis = TWeakPtr<FComponentDiscovery>(SharedThis(this))]()
 		{
 			if (TSharedPtr<FComponentDiscovery> This = WeakThis.Pin())
@@ -701,7 +704,8 @@ namespace PCGExWaitForPCGData
 		{
 			if (Context->GetWorld()->GetTimeSeconds() - StartTime < TimeoutConfig.WaitForComponentTimeout)
 			{
-				PCGEX_SUBSYSTEM
+				UPCGExSubSystem* PCGExSubsystem = UPCGExSubSystem::GetSubsystemForContext(Context);
+				check(PCGExSubsystem)
 				PCGExSubsystem->RegisterBeginTickAction([WeakThis = TWeakPtr<FComponentDiscovery>(SharedThis(this))]()
 				{
 					if (TSharedPtr<FComponentDiscovery> This = WeakThis.Pin())
