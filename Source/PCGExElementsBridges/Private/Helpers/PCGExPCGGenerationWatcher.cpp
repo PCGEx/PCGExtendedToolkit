@@ -117,7 +117,8 @@ bool PCGExPCGInterop::FGenerationConfig::TriggerGeneration(UPCGComponent* Compon
 		case EPCGExRuntimeGenerationTriggerAction::AsIs:
 			return true;
 		case EPCGExRuntimeGenerationTriggerAction::RefreshFirst:
-			if (UPCGSubsystem* PCGSubsystem = UPCGSubsystem::GetSubsystemForCurrentWorld())
+			// The component's own world: the current one is the play world for the whole of a play session.
+			if (UPCGSubsystem* PCGSubsystem = UPCGSubsystem::GetInstance(Component->GetWorld()))
 			{
 				PCGSubsystem->RefreshRuntimeGenExecutionSource(Component, EPCGChangeType::GenerationGrid);
 				bOutShouldWatch = true;

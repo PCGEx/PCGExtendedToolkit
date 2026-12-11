@@ -1120,13 +1120,19 @@ namespace PCGExMT
 			return;
 		}
 
+		const FTaskManager* Manager = GetManager();
+		const FPCGExContext* InContext = Manager && Manager->IsAvailable() ? Manager->GetContext() : nullptr;
+
+		// Ticked by the world the context executes in, see UPCGExSubSystem::GetSubsystemForContext.
+		UPCGExSubSystem* PCGExSubsystem = UPCGExSubSystem::GetSubsystemForContext(InContext);
+		check(PCGExSubsystem)
+
 		// Register a callback on the subsystem's next tick. The subsystem provides
 		// an EndTime deadline so we know how much time budget remains this frame.
-		PCGEX_SUBSYSTEM
-		PCGExSubsystem->RegisterBeginTickAction([PCGEX_ASYNC_THIS_CAPTURE]()
+		// Raw capture: the action only ever runs from that subsystem's own tick.
+		PCGExSubsystem->RegisterBeginTickAction([PCGEX_ASYNC_THIS_CAPTURE, PCGExSubsystem]()
 		{
 			PCGEX_ASYNC_THIS
-			PCGEX_SUBSYSTEM
 			This->EndTime = PCGExSubsystem->GetEndTime();
 			if (!This->Execute())
 			{
