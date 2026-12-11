@@ -1,11 +1,11 @@
 <!-- minified-branch-notice -->
 > [!IMPORTANT]
-> **This is a minified branch, generated from [`5.8`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.8) at [`4910b69`](https://github.com/PCGEx/PCGExtendedToolkit/commit/4910b69ebafc013f9eea57aea0c7cdba836c1703).** Same code, with each runtime module compiled as one file, which cuts build time and the size of the compiled plugin.
+> **This is a minified branch, generated from [`5.8`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.8) at [`73ad9f7`](https://github.com/PCGEx/PCGExtendedToolkit/commit/73ad9f70f2730c4a34f2bda9faabc6bda3c32e75).** Same code, with each module compiled as one file, which cuts build time and the size of the compiled plugin.
 >
 > Do not commit here: every generation overwrites this branch. Read, patch and open pull requests against `5.8`. Details: [Minified Source](https://pcgex.gitbook.io/pcgex/getting-started/installation/minified-source).
 
 <p align="center">
-<img src="https://img.shields.io/badge/UE-5.8%20·%205.7-darkgreen" alt="Supports 5.8 5.7 and earlier versions down to 5.3" />
+<img src="https://img.shields.io/badge/UE-5.9%20·%205.8%20·%205.7-darkgreen" alt="Supports 5.9 5.8 5.7 and earlier versions down to 5.3" />
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/stargazers"><img src="https://img.shields.io/github/stars/PCGEx/PCGExtendedToolkit?style=social" alt="Stars" /></a>
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/network/members"><img src="https://img.shields.io/github/forks/PCGEx/PCGExtendedToolkit?style=social" alt="Forks" /></a>
