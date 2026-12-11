@@ -16,6 +16,7 @@
 #include "Async/Async.h"
 #include "Components/MeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Containers/Ticker.h"
 #include "Containers/PCGExManagedObjects.h"
 #include "Containers/PCGExManagedObjectsInterfaces.h"
 #include "Core/PCGExElement.h"
@@ -1071,7 +1072,7 @@ namespace PCGExContextFinalize
 	// After a mid-flight cancel, holds the context alive via a strong handle pin and drops it from a
 	// game-thread tick once the pin count hits 0 -- so the context's UObject/GC teardown runs on the
 	// game thread, never a worker. See FPCGExContext::CancelExecution and FAsyncContextPinTracker.
-	class FGameThreadFinalizer : public TSharedFromThis<FGameThreadFinalizer>
+	class FGameThreadFinalizer
 	{
 		TSharedPtr<FPCGContextHandle> Pin;
 		TSharedPtr<PCGExMT::FAsyncContextPinTracker> Tracker;
@@ -1083,41 +1084,25 @@ namespace PCGExContextFinalize
 		{
 		}
 
-		// Queues the next poll on the game thread; never drops the pin synchronously, so it is safe to
-		// call inline from CancelExecution (a method on the very context being kept alive).
-		static void ScheduleNextPoll(const TSharedPtr<FGameThreadFinalizer>& Self)
+		// Polls from the core ticker, not a world's subsystem: a poll queued on a world that stops ticking is destroyed
+		// with it, pin included. Callable from any thread; never drops the pin synchronously, so CancelExecution can call it.
+		static void Start(const TSharedRef<FGameThreadFinalizer>& Self)
 		{
-			if (UPCGExSubSystem* Subsystem = UPCGExSubSystem::GetSubsystemForCurrentWorld())
-			{
-				Subsystem->RegisterBeginTickAction([Self]() { Self->PollGameThread(); });
-			}
-			else
-			{
-				// No subsystem to tick on (e.g. world teardown). Re-enter via the game-thread task queue
-				// instead of dropping the pin here: tasks may still be pinning the context (Num() > 0),
-				// and PollGameThread is the single place that drops it -- on the game thread, at Num()==0.
-				AsyncTask(ENamedThreads::GameThread, [Self]() { Self->PollGameThread(); });
-			}
+			FTSTicker::GetCoreTicker().AddTicker(TEXT("PCGExContextFinalizer"), 0.0f, [Self](float) { return Self->PollGameThread(); });
 		}
 
-		// Runs on the subsystem's game-thread tick.
-		void PollGameThread()
+		// Game thread. True while tasks still pin the context, to be polled again on the next tick.
+		bool PollGameThread()
 		{
-			if (!Pin)
+			if (Tracker && Tracker->Num() > 0)
 			{
-				return;
+				return true;
 			}
 
-			if (!Tracker || Tracker->Num() == 0)
-			{
-				// All async tasks have released the context: drop the keep-alive here. If it is the
-				// last reference, the context is destroyed now -- on the game thread, not on a worker.
-				Pin.Reset();
-				return;
-			}
-
-			// Pins still outstanding -- poll again next frame.
-			ScheduleNextPoll(SharedThis(this));
+			// All async tasks have released the context: drop the keep-alive here. If it is the
+			// last reference, the context is destroyed now -- on the game thread, not on a worker.
+			Pin.Reset();
+			return false;
 		}
 	};
 }
@@ -1142,11 +1127,7 @@ bool FPCGExContext::CancelExecution(const FString& InReason)
 		// gone. No-op when nothing is in flight.
 		if (TSharedPtr<FPCGContextHandle> KeepAlive = GetWeakSelfHandle().Pin())
 		{
-			PCGExMT::ExecuteOnMainThread(
-				[Finalizer = MakeShared<PCGExContextFinalize::FGameThreadFinalizer>(KeepAlive, AsyncPinTracker)]()
-				{
-					PCGExContextFinalize::FGameThreadFinalizer::ScheduleNextPoll(Finalizer);
-				});
+			PCGExContextFinalize::FGameThreadFinalizer::Start(MakeShared<PCGExContextFinalize::FGameThreadFinalizer>(KeepAlive, AsyncPinTracker));
 		}
 
 		OutputData.Reset();

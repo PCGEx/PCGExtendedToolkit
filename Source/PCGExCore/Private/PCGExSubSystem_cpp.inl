@@ -4,7 +4,9 @@
 #include "PCGExSubSystem.h"
 
 #include "PCGComponent.h"
+#include "PCGContext.h"
 #include "PCGExLog.h"
+#include "PCGGraphExecutionStateInterface.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "HAL/IConsoleManager.h"
@@ -38,6 +40,14 @@ namespace PCGExResourceCacheCVars
 		ECVF_Default);
 }
 
+namespace PCGExSubSystemRegistry
+{
+	// Not UWorld::GetSubsystem: on a miss the engine fills an unlocked lookup cache, and GetInstance runs on any thread.
+	// The world is an identity key, never dereferenced.
+	FRWLock Lock;
+	TMap<const UWorld*, TWeakObjectPtr<UPCGExSubSystem>> ByWorld;
+}
+
 UPCGExSubSystem::UPCGExSubSystem()
 	: Super()
 {
@@ -46,10 +56,26 @@ UPCGExSubSystem::UPCGExSubSystem()
 void UPCGExSubSystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+
+	FWriteScopeLock WriteLock(PCGExSubSystemRegistry::Lock);
+	PCGExSubSystemRegistry::ByWorld.Emplace(GetWorld(), this);
 }
 
 void UPCGExSubSystem::Deinitialize()
 {
+	{
+		// By value, and stale entries with it: a world destroyed without cleanup never deinitializes its subsystems.
+		FWriteScopeLock WriteLock(PCGExSubSystemRegistry::Lock);
+		for (auto It = PCGExSubSystemRegistry::ByWorld.CreateIterator(); It; ++It)
+		{
+			const UPCGExSubSystem* Registered = It.Value().Get();
+			if (!Registered || Registered == this)
+			{
+				It.RemoveCurrent();
+			}
+		}
+	}
+
 	ClearResourceCache();
 	Super::Deinitialize();
 }
@@ -85,6 +111,22 @@ UPCGExSubSystem* UPCGExSubSystem::GetSubsystemForCurrentWorld()
 	return GetInstance(GetCurrentWorld());
 }
 
+UPCGExSubSystem* UPCGExSubSystem::GetSubsystemForContext(const FPCGContext* InContext)
+{
+	if (InContext)
+	{
+		if (const IPCGGraphExecutionSource* Source = InContext->ExecutionSource.Get())
+		{
+			if (UPCGExSubSystem* Subsystem = GetInstance(Source->GetExecutionState().GetWorld()))
+			{
+				return Subsystem;
+			}
+		}
+	}
+
+	return GetSubsystemForCurrentWorld();
+}
+
 void UPCGExSubSystem::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -110,11 +152,14 @@ TStatId UPCGExSubSystem::GetStatId() const
 
 UPCGExSubSystem* UPCGExSubSystem::GetInstance(UWorld* World)
 {
-	if (World)
+	if (!World)
 	{
-		return World->GetSubsystem<UPCGExSubSystem>();
+		return nullptr;
 	}
-	return nullptr;
+
+	FReadScopeLock ReadLock(PCGExSubSystemRegistry::Lock);
+	const TWeakObjectPtr<UPCGExSubSystem>* Found = PCGExSubSystemRegistry::ByWorld.Find(World);
+	return Found ? Found->Get() : nullptr;
 }
 
 void UPCGExSubSystem::RegisterBeginTickAction(FTickAction&& Action)
