@@ -1,5 +1,5 @@
 <p align="center">
-<img src="https://img.shields.io/badge/UE-5.8%20·%205.7-darkgreen" alt="Supports 5.8 5.7 and earlier versions down to 5.3" />
+<img src="https://img.shields.io/badge/UE-5.9%20·%205.8%20·%205.7-darkgreen" alt="Supports 5.9 5.8 5.7 and earlier versions down to 5.3" />
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/stargazers"><img src="https://img.shields.io/github/stars/PCGEx/PCGExtendedToolkit?style=social" alt="Stars" /></a>
 <a href="https://github.com/PCGEx/PCGExtendedToolkit/network/members"><img src="https://img.shields.io/github/forks/PCGEx/PCGExtendedToolkit?style=social" alt="Forks" /></a>

@@ -15,6 +15,7 @@
 #define PCGEX_SUBSYSTEM UPCGExSubSystem* PCGExSubsystem = UPCGExSubSystem::GetSubsystemForCurrentWorld(); check(PCGExSubsystem)
 
 class UPCGComponent;
+struct FPCGContext;
 
 // BlueprintType so a listener on OnGlobalEvent can actually switch on the value it receives.
 UENUM(BlueprintType)
@@ -83,6 +84,13 @@ public:
 	/** To be used when a PCG component can not have a world anymore, to unregister itself. */
 	static UPCGExSubSystem* GetSubsystemForCurrentWorld();
 
+	/**
+	 * Subsystem of the world InContext executes in; the current world's when the context is null or its world has none.
+	 * Game-thread work bound to a context is queued here: during a play world's tick, soft object paths resolve against
+	 * that play instance, so work on another world's objects must not run from it.
+	 */
+	static UPCGExSubSystem* GetSubsystemForContext(const FPCGContext* InContext);
+
 	//~ Begin FTickableGameObject
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -96,7 +104,7 @@ public:
 	virtual TStatId GetStatId() const override;
 	//~ End FTickableGameObject
 
-	/** Will return the subsystem from the World if it exists and if it is initialized */
+	/** The World's subsystem, between its Initialize and Deinitialize; null otherwise. Callable from any thread. */
 	static UPCGExSubSystem* GetInstance(UWorld* World);
 
 	/** Adds an action that will be executed once at the beginning of this subsystem's next Tick(). */
