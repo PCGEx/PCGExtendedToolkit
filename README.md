@@ -74,7 +74,7 @@ Compiles against that version of the engine
 Minified codebase
 Very fast to compile, generates much smaller artifacts
 
-! `archive/`
+! archive/
 Archived branches, unmaintained
 
 ```
