@@ -71,13 +71,11 @@ Compiles against that version of the engine
 (these are stable branches)
 
 + 5.x-mini
-Minified codebase.
+Minified codebase
 Very fast to compile, generates much smaller artifacts
 
-! `FAB-5.x`
-Served to FAB and have some features disabled
-(no PCHs, no tooling/cherry-picking scripts);
-they can be unstable during submission windows.
+! `archive/`
+Archived branches, unmaintained
 
 ```
 
