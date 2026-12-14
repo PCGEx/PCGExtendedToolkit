@@ -4,6 +4,7 @@
 #include "Core/PCGExElement.h"
 
 #include "PCGExCoreSettingsCache.h"
+#include "Containers/PCGExManagedObjects.h"
 #include "Core/PCGExContext.h"
 #include "Core/PCGExSettings.h"
 #include "Factories/PCGExInstancedFactory.h"
@@ -40,10 +41,16 @@ bool IPCGExElement::PrepareDataInternal(FPCGContext* Context) const
 		InContext->PauseContext();
 
 		TWeakPtr<FPCGContextHandle> WeakHandle = InContext->GetWeakSelfHandle();
-		UE::Tasks::Launch(UE_SOURCE_LOCATION, [this, WeakHandle, InSettings, PinTracker = InContext->GetAsyncPinTracker()]()
+		UE::Tasks::Launch(UE_SOURCE_LOCATION, [this, WeakHandle, InSettings, PinTracker = InContext->GetAsyncPinTracker(), WorkHandle = InContext->GetWorkHandle()]()
 		{
 			// Count this drive as holding a context pin, incremented before the pin below.
 			PCGExMT::FAsyncContextPinScope PinScope(PinTracker);
+			// A cancel resets the work handle before the finalizer reads the count: nothing pins past this gate.
+			if (!WorkHandle.IsValid())
+			{
+				return;
+			}
+
 			FPCGContext::FSharedContext<FPCGExContext> Pinned(WeakHandle);
 			if (FPCGExContext* Ctx = Pinned.Get())
 			{
@@ -304,10 +311,16 @@ bool IPCGExElement::ExecuteInternal(FPCGContext* Context) const
 		InContext->PauseContext();
 
 		TWeakPtr<FPCGContextHandle> WeakHandle = InContext->GetWeakSelfHandle();
-		UE::Tasks::Launch(UE_SOURCE_LOCATION, [this, WeakHandle, InSettings, PinTracker = InContext->GetAsyncPinTracker()]()
+		UE::Tasks::Launch(UE_SOURCE_LOCATION, [this, WeakHandle, InSettings, PinTracker = InContext->GetAsyncPinTracker(), WorkHandle = InContext->GetWorkHandle()]()
 		{
 			// Count this drive as holding a context pin, incremented before the pin below.
 			PCGExMT::FAsyncContextPinScope PinScope(PinTracker);
+			// A cancel resets the work handle before the finalizer reads the count: nothing pins past this gate.
+			if (!WorkHandle.IsValid())
+			{
+				return;
+			}
+
 			FPCGContext::FSharedContext<FPCGExContext> Pinned(WeakHandle);
 			if (FPCGExContext* Ctx = Pinned.Get())
 			{
