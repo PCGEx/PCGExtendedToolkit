@@ -133,12 +133,13 @@ namespace PCGExHelpers
 		LoadBlockingTracked_AnyThread(SoftObjectPtr.ToSoftObjectPath(), InContext);
 	}
 
+	// Async load on the task manager. A load that completes after the manager is cancelled never calls OnLoadEnd.
 	PCGEXCORE_API
 	void Load(const TSharedPtr<PCGExMT::FTaskManager>& TaskManager, FGetPaths&& GetPathsFunc, FOnLoadEnd&& OnLoadEnd);
 
-	// Cache-aware, context-owned async sibling of Load(). Caches misses iff the context opted in. Keep-alive
-	// is internal via the context's weak handle (so mid-load cancellation is safe), which is why the callback
-	// only reports success. Use Load() when there is no context to own the result.
+	// Cache-aware, context-owned async sibling of Load(), same cancellation rule. Caches misses iff the context
+	// opted in. Keep-alive is internal via the context's weak handle, which is why the callback only reports
+	// success. Use Load() when there is no context to own the result.
 	PCGEXCORE_API
 	bool LoadTracked(const TSharedPtr<PCGExMT::FTaskManager>& TaskManager, FGetPaths&& GetPathsFunc, FOnTrackedLoadEnd&& OnLoadEnd);
 
