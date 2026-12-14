@@ -1,6 +1,6 @@
 <!-- minified-branch-notice -->
 > [!IMPORTANT]
-> **This is a minified branch, generated from [`5.9`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.9) at [`37cf932`](https://github.com/PCGEx/PCGExtendedToolkit/commit/37cf9322be14b37e1137aaf9bc35f01438e1c749).** Same code, with each module compiled as one file, which cuts build time and the size of the compiled plugin.
+> **This is a minified branch, generated from [`5.9`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.9) at [`f310b09`](https://github.com/PCGEx/PCGExtendedToolkit/commit/f310b09057712e92cc01e33a582e3230509ac31b).** Same code, with each module compiled as one file, which cuts build time and the size of the compiled plugin.
 >
 > Do not commit here: every generation overwrites this branch. Read, patch and open pull requests against `5.9`. Details: [Minified Source](https://pcgex.gitbook.io/pcgex/getting-started/installation/minified-source).
 
@@ -77,13 +77,11 @@ Compiles against that version of the engine
 (these are stable branches)
 
 + 5.x-mini
-Minified codebase.
+Minified codebase
 Very fast to compile, generates much smaller artifacts
 
-! `FAB-5.x`
-Served to FAB and have some features disabled
-(no PCHs, no tooling/cherry-picking scripts);
-they can be unstable during submission windows.
+! archive/
+Archived branches, unmaintained
 
 ```
 
