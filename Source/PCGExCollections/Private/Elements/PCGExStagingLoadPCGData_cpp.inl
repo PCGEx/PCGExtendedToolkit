@@ -1213,7 +1213,13 @@ namespace PCGExPCGDataAssetLoader
 
 				if (TempUnpacker.HasValidMapping())
 				{
+					// Null once the context is cancelled, which can land from another thread at any point in here.
 					UPCGParamData* MergedMapData = Context->ManagedObjects->New<UPCGParamData>();
+					if (!MergedMapData)
+					{
+						PCGEX_ASYNC_RELEASE_TOKEN(LoadingToken)
+						return;
+					}
 
 					TempUnpacker.RegisterCollectionsTo(*Context->MergedMapPacker);
 					Context->MergedMapPacker->PackToDataset(MergedMapData);
