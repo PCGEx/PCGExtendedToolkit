@@ -252,11 +252,22 @@ namespace PCGExHelpers
 				return;
 			}
 
+			// The token owns the continuation: a cancel destroys it, and without it there is nothing left to resume.
 			TWeakPtr<PCGExMT::FAsyncToken> LoadToken = TaskManager->TryCreateToken(FName("LoadToken"));
+			if (!LoadToken.IsValid())
+			{
+				return;
+			}
+
 			const TSharedPtr<FStreamableHandle> LoadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(
 				MoveTemp(Paths),
 				[OnLoadEnd, LoadToken](TSharedPtr<FStreamableHandle> InHandle) // NOLINT(performance-unnecessary-value-param)
 				{
+					if (!LoadToken.IsValid())
+					{
+						return;
+					}
+
 					OnLoadEnd(true, InHandle);
 					PCGEX_ASYNC_RELEASE_CAPTURED_TOKEN(LoadToken)
 				});
@@ -346,7 +357,12 @@ namespace PCGExHelpers
 				return;
 			}
 
+			// The token owns the continuation: a cancel destroys it, and without it there is nothing left to resume.
 			TWeakPtr<PCGExMT::FAsyncToken> LoadToken = TaskManager->TryCreateToken(FName("LoadToken"));
+			if (!LoadToken.IsValid())
+			{
+				return;
+			}
 
 			// Shared by the two mutually-exclusive completion paths below; registers on the context only while
 			// it's still alive.
@@ -368,6 +384,11 @@ namespace PCGExHelpers
 				MoveTemp(Misses),
 				[RegisterAndComplete, LoadToken](TSharedPtr<FStreamableHandle> InHandle) // NOLINT(performance-unnecessary-value-param)
 				{
+					if (!LoadToken.IsValid())
+					{
+						return;
+					}
+
 					RegisterAndComplete(InHandle);
 					PCGEX_ASYNC_RELEASE_CAPTURED_TOKEN(LoadToken)
 				});
