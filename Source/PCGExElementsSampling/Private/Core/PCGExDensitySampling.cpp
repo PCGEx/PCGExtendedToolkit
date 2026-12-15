@@ -3,19 +3,18 @@
 
 #include "Core/PCGExDensitySampling.h"
 
-#include "LandscapeProxy.h"
 #include "PCGElement.h"
 #include "PCGPoint.h"
 #include "Containers/PCGExManagedObjects.h"
 #include "Core/PCGExBlueNoiseTables.h"
 #include "Core/PCGExContext.h"
 #include "Core/PCGExMTCommon.h"
+#include "Core/PCGExSurfaceSamplingCommon.h"
 #include "Curves/RichCurve.h"
 #include "Data/PCGBasePointData.h"
 #include "Data/PCGExData.h"
 #include "Data/PCGExPointIO.h"
 #include "Data/PCGExSubSelection.h"
-#include "Data/PCGLandscapeData.h"
 #include "Data/PCGSpatialData.h"
 #include "Data/PCGSurfaceData.h"
 #include "Helpers/PCGExMetaHelpers.h"
@@ -1223,21 +1222,6 @@ namespace PCGExDensitySampling
 		return PreProjection.bNeedsLocalTransformation ? Bounds.TransformBy(PreProjection.Transform) : Bounds;
 	}
 
-	UPCGMetadata* FSurfaceJob::CreateScratchMetadata(FPCGExContext* InContext) const
-	{
-		UPCGMetadata* Metadata = InContext->ManagedObjects->New<UPCGMetadata>();
-		if (!Metadata)
-		{
-			return nullptr;
-		}
-
-		Metadata->SetupDomainsFromPCGDataType<UPCGBasePointData>();
-
-		// Creates the surface's attributes up front, so the projections only ever find them.
-		Surface->InitializeTargetMetadata(FPCGInitializeFromDataParams(Surface), Metadata);
-		return Metadata;
-	}
-
 	void FSurfaceJob::ReleaseScratchMetadata(FPCGExContext* InContext, UPCGMetadata* InMetadata, const FChannelReader& InReader)
 	{
 		{
@@ -1245,16 +1229,7 @@ namespace PCGExDensitySampling
 			InReader.GetMissingAttributes(MissingAttributes);
 		}
 
-		// Destroy only un-roots: deleting the attributes frees the projected values now instead of at the next GC.
-		TArray<FPCGAttributeIdentifier> Identifiers;
-		TArray<EPCGMetadataTypes> Types;
-		InMetadata->GetAllAttributes(Identifiers, Types);
-		for (const FPCGAttributeIdentifier& Identifier : Identifiers)
-		{
-			InMetadata->DeleteAttribute(Identifier);
-		}
-
-		InContext->ManagedObjects->Destroy(InMetadata);
+		PCGExSurfaceSampling::ReleaseScratchMetadata(InContext, InMetadata);
 	}
 
 	void FSurfaceJob::Run(FPCGExContext* InContext)
@@ -1309,48 +1284,11 @@ namespace PCGExDensitySampling
 
 	void FSurfaceJob::InitMapFrame(FPCGExContext* InContext)
 	{
-		MapOrigin = FVector2D::ZeroVector;
-		MapAxisU = FVector2D(1, 0);
-		MapAxisV = FVector2D(0, 1);
-		MapStep = FVector2D(Config->DensityMapSpacing, Config->DensityMapSpacing);
-
-		if (!Config->bAlignToLandscapeVertices)
-		{
-			return;
-		}
-
-		const UPCGLandscapeData* LandscapeData = Cast<UPCGLandscapeData>(Surface);
-		const ALandscapeProxy* Proxy = LandscapeData && !LandscapeData->Landscapes.IsEmpty() ? InContext->ResolveObject_AnyThreadTpl(LandscapeData->Landscapes[0]) : nullptr;
-		if (!Proxy)
-		{
-			return;
-		}
-
-		// Vertex (I, J) of the landscape sits at LandscapeActorToWorld applied to (I, J, 0): scale is the quad size.
-		const FTransform LandscapeTransform = Proxy->LandscapeActorToWorld();
-		const FVector Scale = LandscapeTransform.GetScale3D();
-		if (Scale.X <= UE_KINDA_SMALL_NUMBER || Scale.Y <= UE_KINDA_SMALL_NUMBER)
-		{
-			return;
-		}
-
-		FVector Origin = LandscapeTransform.GetLocation();
-		FVector AxisX = LandscapeTransform.GetUnitAxis(EAxis::X);
-		FVector AxisY = LandscapeTransform.GetUnitAxis(EAxis::Y);
-		if (PreProjection.bNeedsLocalTransformation)
-		{
-			// Nodes reach a tilted surface through the pre-projection, so the vertex frame is taken back through its inverse.
-			Origin = PreProjection.Transform.InverseTransformPosition(Origin);
-			AxisX = PreProjection.Transform.InverseTransformVector(AxisX);
-			AxisY = PreProjection.Transform.InverseTransformVector(AxisY);
-		}
-
-		MapOrigin = FVector2D(Origin);
-		MapAxisU = FVector2D(AxisX).GetSafeNormal();
-		MapAxisV = FVector2D(AxisY).GetSafeNormal();
-		MapStep = FVector2D(
-			Scale.X * FMath::Max(1.0, FMath::RoundToDouble(Config->DensityMapSpacing / Scale.X)),
-			Scale.Y * FMath::Max(1.0, FMath::RoundToDouble(Config->DensityMapSpacing / Scale.Y)));
+		const PCGExSurfaceSampling::FLatticeFrame Frame = PCGExSurfaceSampling::MakeLatticeFrame(InContext, Surface, PreProjection, Config->DensityMapSpacing, Config->bAlignToLandscapeVertices);
+		MapOrigin = Frame.Origin;
+		MapAxisU = Frame.AxisU;
+		MapAxisV = Frame.AxisV;
+		MapStep = Frame.Step;
 	}
 
 	TSharedPtr<FDensityMap> FSurfaceJob::BuildDensityMap(FPCGExContext* InContext)
@@ -1383,7 +1321,7 @@ namespace PCGExDensitySampling
 				}
 
 				FChannelReader Reader(Config->Model);
-				UPCGMetadata* Scratch = bNeedsMetadata ? CreateScratchMetadata(InContext) : nullptr;
+				UPCGMetadata* Scratch = bNeedsMetadata ? PCGExSurfaceSampling::CreateScratchMetadata(InContext, Surface) : nullptr;
 				if (bNeedsMetadata && !Scratch)
 				{
 					return;
@@ -1474,7 +1412,7 @@ namespace PCGExDensitySampling
 			}
 
 			FChannelReader Reader(Config->Model);
-			UPCGMetadata* Scratch = bNeedsMetadata ? CreateScratchMetadata(InContext) : nullptr;
+			UPCGMetadata* Scratch = bNeedsMetadata ? PCGExSurfaceSampling::CreateScratchMetadata(InContext, Surface) : nullptr;
 			if (bNeedsMetadata && !Scratch)
 			{
 				return;
@@ -1661,7 +1599,7 @@ namespace PCGExDensitySampling
 					{
 						if (bNeedsMetadata && !Scratch)
 						{
-							Scratch = CreateScratchMetadata(InContext);
+							Scratch = PCGExSurfaceSampling::CreateScratchMetadata(InContext, Surface);
 							if (!Scratch)
 							{
 								return;

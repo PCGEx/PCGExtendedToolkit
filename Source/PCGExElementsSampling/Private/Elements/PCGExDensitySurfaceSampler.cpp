@@ -6,6 +6,7 @@
 #include "PCGGraphExecutionStateInterface.h"
 #include "PCGPin.h"
 #include "Containers/PCGExManagedObjects.h"
+#include "Core/PCGExSurfaceSamplingCommon.h"
 #include "Data/PCGExDataTags.h"
 #include "Data/PCGExPointIO.h"
 #include "Data/PCGPointArrayData.h"
@@ -22,27 +23,6 @@ PCGEX_INITIALIZE_ELEMENT(DensitySurfaceSampler)
 namespace PCGExDensitySurfaceSampler
 {
 	PCGEX_CTX_STATE(State_PrimingSurfaces)
-
-	/** Sampling area of a surface in grid space, as the engine Surface Sampler finds it, overlapped with the bounding shape when there is one. */
-	FBox GetDomain(const UPCGSurfaceData* InSurface, const FBox& InBoundingShapeBounds)
-	{
-		FBox Domain = InSurface->GetLocalBounds();
-		if (Domain.IsValid)
-		{
-			Domain = Domain.TransformBy(InSurface->GetTransform());
-		}
-		else if (InSurface->IsBounded())
-		{
-			Domain = InSurface->GetBounds();
-		}
-		else
-		{
-			// Unbounded data (a world ray hit, say) only samples inside a bounding shape.
-			return InBoundingShapeBounds;
-		}
-
-		return InBoundingShapeBounds.IsValid ? PCGHelpers::OverlapBounds(Domain, InBoundingShapeBounds) : Domain;
-	}
 
 	/** An attribute selector left at None. */
 	bool IsEmptySelector(const FPCGAttributePropertyInputSelector& InSelector)
@@ -384,7 +364,7 @@ bool FPCGExDensitySurfaceSamplerElement::Boot(FPCGExContext* InContext) const
 
 		if (!bNoOperation)
 		{
-			const FBox Domain = PCGExDensitySurfaceSampler::GetDomain(Surface, BoundingShapeBounds);
+			const FBox Domain = PCGExSurfaceSampling::GetDomain(Surface, BoundingShapeBounds);
 			if (!Domain.IsValid && !Surface->IsBounded())
 			{
 				PCGE_LOG(Warning, GraphAndLog, LOCTEXT("UnboundedSurface", "A surface has no bounds of its own: turn Unbounded off so it is sampled inside the Bounding Shape or the component bounds."));
