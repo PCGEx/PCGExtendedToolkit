@@ -183,53 +183,90 @@ namespace PCGExGraphs
 				// We must have an output size that's at least equal to the number of nodes we have as well, to do the re-order
 				check(OutNodeData->GetNumPoints() >= NumNodes)
 
-				// Init array of indice as a valid order range first, will be truncated later.
-				// We save a bit of memory by re-using it
-				PCGExArrayHelpers::ArrayOfIndices(ReadIndices, OutNodeData->GetNumPoints());
-
-				if (bNodesPreSorted)
+				if (bPreserveNodeOrder)
 				{
-					// Nodes already sorted at Collapse() time - just remap without re-sorting
-					PCGEX_PARALLEL_FOR(
-						NumValidNodes,
-						const int32 Idx = ValidNodes[i];
-						FNode& Node = Nodes[Idx];
-						ReadIndices[i] = Node.PointIndex;
-						Node.PointIndex = i;
-						)
+					// Nothing pruned and nothing to trim: every node already owns its output point.
+					if (bHasInvalidNodes || OutNodeData->GetNumPoints() != NumNodes)
+					{
+						// Stable compaction in point order. ValidNodes is grouped by subgraph: it only says who survives.
+						const int32 NumOutPoints = OutNodeData->GetNumPoints();
+
+						TArray<int32> PointToNode;
+						PointToNode.Init(-1, NumOutPoints);
+						for (const int32 Idx : ValidNodes)
+						{
+							PointToNode[Nodes[Idx].PointIndex] = Idx;
+						}
+
+						ReadIndices.SetNumUninitialized(NumValidNodes);
+
+						int32 WriteIndex = 0;
+						for (int32 PointIndex = 0; PointIndex < NumOutPoints; PointIndex++)
+						{
+							const int32 Idx = PointToNode[PointIndex];
+							if (Idx == -1)
+							{
+								continue;
+							}
+
+							ReadIndices[WriteIndex] = PointIndex;
+							Nodes[Idx].PointIndex = WriteIndex++;
+						}
+
+						PCGExPointArrayDataHelpers::Reorder(OutNodeData, ReadIndices);
+						OutNodeData->SetNumPoints(NumValidNodes);
+					}
 				}
 				else
 				{
-					TRACE_CPUPROFILER_EVENT_SCOPE(FCompileGraph::Sort);
+					// Init array of indice as a valid order range first, will be truncated later.
+					// We save a bit of memory by re-using it
+					PCGExArrayHelpers::ArrayOfIndices(ReadIndices, OutNodeData->GetNumPoints());
 
-					const int32 N = NumValidNodes;
-					TArray<PCGEx::FIndexKey> MortonHash;
-					MortonHash.SetNumUninitialized(N);
+					if (bNodesPreSorted)
+					{
+						// Nodes already sorted at Collapse() time - just remap without re-sorting
+						PCGEX_PARALLEL_FOR(
+							NumValidNodes,
+							const int32 Idx = ValidNodes[i];
+							FNode& Node = Nodes[Idx];
+							ReadIndices[i] = Node.PointIndex;
+							Node.PointIndex = i;
+							)
+					}
+					else
+					{
+						TRACE_CPUPROFILER_EVENT_SCOPE(FCompileGraph::Sort);
 
-					PCGEX_PARALLEL_FOR(
-						N,
-						const int32 Idx = ValidNodes[i];
-						MortonHash[i] = PCGEx::FIndexKey(Idx, PCGEx::MH64(NodePointsTransforms[Idx].GetLocation()));
-						)
+						const int32 N = NumValidNodes;
+						TArray<PCGEx::FIndexKey> MortonHash;
+						MortonHash.SetNumUninitialized(N);
 
-					PCGExSortingHelpers::RadixSort(MortonHash);
+						PCGEX_PARALLEL_FOR(
+							N,
+							const int32 Idx = ValidNodes[i];
+							MortonHash[i] = PCGEx::FIndexKey(Idx, PCGEx::MH64(NodePointsTransforms[Idx].GetLocation()));
+							)
 
-					PCGEX_PARALLEL_FOR(
-						NumValidNodes,
-						const int32 Idx = MortonHash[i].Index;
-						ValidNodes[i] = Idx;
-						FNode& Node = Nodes[Idx];
-						ReadIndices[i] = Node.PointIndex;
-						Node.PointIndex = i;
-						)
+						PCGExSortingHelpers::RadixSort(MortonHash);
+
+						PCGEX_PARALLEL_FOR(
+							NumValidNodes,
+							const int32 Idx = MortonHash[i].Index;
+							ValidNodes[i] = Idx;
+							FNode& Node = Nodes[Idx];
+							ReadIndices[i] = Node.PointIndex;
+							Node.PointIndex = i;
+							)
+					}
+
+					// There is no points to inherit from; meaning we need to reorder the existing data
+					// because it's likely to be fragmented
+					PCGExPointArrayDataHelpers::Reorder(OutNodeData, ReadIndices);
+
+					// Truncate output to the number of nodes
+					OutNodeData->SetNumPoints(NumValidNodes);
 				}
-
-				// There is no points to inherit from; meaning we need to reorder the existing data
-				// because it's likely to be fragmented
-				PCGExPointArrayDataHelpers::Reorder(OutNodeData, ReadIndices);
-
-				// Truncate output to the number of nodes
-				OutNodeData->SetNumPoints(NumValidNodes);
 			}
 		}
 

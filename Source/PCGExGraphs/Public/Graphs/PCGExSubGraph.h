@@ -85,6 +85,8 @@ namespace PCGExGraphs
 		}
 
 	protected:
+		int32 LastInIOIndex = -1;
+
 		TWeakPtr<PCGExMT::FTaskManager> WeakTaskManager;
 		TWeakPtr<FGraphBuilder> WeakBuilder;
 

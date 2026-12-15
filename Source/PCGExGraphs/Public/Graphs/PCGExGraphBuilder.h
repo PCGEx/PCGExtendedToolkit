@@ -86,6 +86,10 @@ namespace PCGExGraphs
 		// Skip the Morton sort in Compile() since spatial ordering is already established.
 		bool bNodesPreSorted = false;
 
+		// Only read when bInheritNodeData is false. Output points keep their relative order: nothing moves
+		// when no node is pruned, survivors are compacted in place otherwise. Skips the sort either way.
+		bool bPreserveNodeOrder = false;
+
 		FGraphBuilder(const TSharedRef<PCGExData::FFacade>& InNodeDataFacade, const FPCGExGraphBuilderDetails* InDetails);
 
 		const FGraphMetadataDetails* GetMetadataDetails() const
