@@ -492,8 +492,6 @@ namespace PCGExDensitySampling
 		void Finalize(FPCGExContext* InContext, TArray<FScopeResult>& InOutScopes) const;
 		void Write(TArray<FScopeResult>& InScopes) const;
 
-		UPCGMetadata* CreateScratchMetadata(FPCGExContext* InContext) const;
-
 		/** Gathers missing attributes, then frees the scratch's attributes: InReader must not read it afterwards. */
 		void ReleaseScratchMetadata(FPCGExContext* InContext, UPCGMetadata* InMetadata, const FChannelReader& InReader);
 	};
