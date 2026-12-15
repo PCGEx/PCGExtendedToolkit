@@ -139,6 +139,14 @@ namespace PCGExIsolineSampling
 		}
 	}
 
+	/** A line's value on its path: a @Data attribute and a tag, both under the attribute's name. */
+	template <typename T>
+	void SetLineValue(const TSharedPtr<PCGExData::FPointIO>& InOutput, const FName InName, const FString& InTag, const T InValue)
+	{
+		(void)PCGExData::Helpers::SetDataValue<T>(InOutput->GetOut(), InName, InValue);
+		InOutput->Tags->Set<T>(InTag, InValue);
+	}
+
 	/** The part [OutStart, OutEnd] of the segment from InA to InB, as fractions, that InBox holds, border included. False for
 	 *  none. */
 	bool ClipSegmentToBox(const FBox2D& InBox, const FVector2D& InA, const FVector2D& InB, double& OutStart, double& OutEnd)
@@ -377,7 +385,7 @@ namespace PCGExIsolines
 				if (InConfig.bWriteLevel) { Level = InFacade->GetWritable<double>(FPCGAttributeIdentifier(InConfig.LevelAttributeName), 0.0, true, BufferInit); }
 				if (InConfig.bWriteLevelIndex) { LevelIndex = InFacade->GetWritable<int32>(FPCGAttributeIdentifier(InConfig.LevelIndexAttributeName), 0, false, BufferInit); }
 				if (InConfig.bWriteLineIndex) { LineIndex = InFacade->GetWritable<int32>(FPCGAttributeIdentifier(InConfig.LineIndexAttributeName), 0, false, BufferInit); }
-				if (InConfig.bMarkMajor) { Major = InFacade->GetWritable<bool>(FPCGAttributeIdentifier(InConfig.MajorAttributeName), false, false, BufferInit); }
+				if (InConfig.bUseMajorLevels) { Major = InFacade->GetWritable<bool>(FPCGAttributeIdentifier(InConfig.MajorAttributeName), false, false, BufferInit); }
 				if (InConfig.bWriteEnclosure) { Enclosure = InFacade->GetWritable<int32>(FPCGAttributeIdentifier(InConfig.EnclosureAttributeName), 0, false, BufferInit); }
 			}
 
@@ -398,19 +406,9 @@ namespace PCGExIsolines
 		InOutput->GetOut()->InitializeFromDataWithParams(Params);
 	}
 
-	int32 FSurfaceJob::GetHalo() const
-	{
-		return Config->NeedsSurfaceFrame() ? 1 : 0;
-	}
-
-	FVector2D FSurfaceJob::GetNodePosition(const int32 InI, const int32 InJ) const
-	{
-		return Frame.Origin + Frame.AxisU * (Frame.Step.X * InI) + Frame.AxisV * (Frame.Step.Y * InJ);
-	}
-
 	bool FSurfaceJob::TakesCell(const int32 InI, const int32 InJ) const
 	{
-		if (!Config->bCutAtDomain)
+		if (!Config->bCutAtBounds)
 		{
 			const FVector2D Position = GetNodePosition(InI, InJ);
 			return Position.X >= DomainXY.Min.X && Position.X < DomainXY.Max.X && Position.Y >= DomainXY.Min.Y && Position.Y < DomainXY.Max.Y;
@@ -568,7 +566,7 @@ namespace PCGExIsolines
 		TArray<FVector> Positions;
 		BuildPositions(Lattice, *Levels, Contours, Positions);
 
-		if (Config->bCutAtDomain)
+		if (Config->bCutAtBounds)
 		{
 			CutAtDomain(Lattice, Contours, Positions);
 		}
@@ -645,13 +643,13 @@ namespace PCGExIsolines
 
 		if (FirstRow >= EndRow)
 		{
-			bDomainHoldsNoNode = !Config->bCutAtDomain;
+			bDomainHoldsNoNode = !Config->bCutAtBounds;
 			return false;
 		}
 
 		// The lattice holds the owned cells and the halo around them, which is sampled and never contoured.
 		const int32 Halo = GetHalo();
-		const bool bElevation = Config->Source == EPCGExIsolineSource::Elevation;
+		const bool bElevation = Config->ScalarSource ==EPCGExIsolineSource::Elevation;
 		const int32 NumU = EndCell - FirstCell + 1 + Halo * 2;
 		const int32 NumV = EndRow - FirstRow + 1 + Halo * 2;
 		if (!OutLattice.Values.Init(NumU, NumV, bElevation ? ElevationBias : 0))
@@ -703,7 +701,7 @@ namespace PCGExIsolines
 		const int32 NumBlocks = FMath::DivideAndRoundUp(NumV, RowsPerBlock);
 
 		const int32 Halo = GetHalo();
-		const bool bElevation = Config->Source == EPCGExIsolineSource::Elevation;
+		const bool bElevation = Config->ScalarSource ==EPCGExIsolineSource::Elevation;
 		const bool bNeedsMetadata = Config->Model.ReadsMetadata();
 		const FBox LocalBounds(-Config->PointExtents, Config->PointExtents);
 
@@ -864,20 +862,15 @@ namespace PCGExIsolines
 		case EPCGExIsolineLevelMode::List:
 			return &Config->Levels;
 		case EPCGExIsolineLevelMode::AutoIncrement:
-			if (!InLattice.Values.GetValueRange(MinValue, MaxValue))
-			{
-				return nullptr;
-			}
-
-			bResolved = OutAutoLevels.InitAutoIncrement(Config->Offset, Config->Increment, MinValue, MaxValue);
-			break;
 		case EPCGExIsolineLevelMode::AutoCount:
 			if (!InLattice.Values.GetValueRange(MinValue, MaxValue))
 			{
 				return nullptr;
 			}
 
-			bResolved = OutAutoLevels.InitAutoCount(Config->Count, MinValue, MaxValue);
+			bResolved = Config->LevelMode == EPCGExIsolineLevelMode::AutoIncrement
+				? OutAutoLevels.InitAutoIncrement(Config->LevelOffset, Config->LevelIncrement, MinValue, MaxValue)
+				: OutAutoLevels.InitAutoCount(Config->LevelCount, MinValue, MaxValue);
 			break;
 		default:
 			checkNoEntry();
@@ -893,14 +886,9 @@ namespace PCGExIsolines
 		return &OutAutoLevels;
 	}
 
-	FVector2D FSurfaceJob::GetVertexGridPosition(const FVector2D& InVertex) const
-	{
-		return Frame.Origin + Frame.AxisU * (Frame.Step.X * InVertex.X) + Frame.AxisV * (Frame.Step.Y * InVertex.Y);
-	}
-
 	FVector FSurfaceJob::GetVertexPosition(const FSurfaceLattice& InLattice, const FVector2D& InVertex, const double InLevel) const
 	{
-		const bool bElevation = Config->Source == EPCGExIsolineSource::Elevation;
+		const bool bElevation = Config->ScalarSource ==EPCGExIsolineSource::Elevation;
 
 		int32 NodeA = 0;
 		int32 NodeB = 0;
@@ -954,7 +942,7 @@ namespace PCGExIsolines
 
 		const FLattice& Values = InLattice.Values;
 		const FVector2D GridPosition = GetNodePosition(Values.Origin.X + InNode % Values.NumU, Values.Origin.Y + InNode / Values.NumU);
-		const FValue Height = Config->Source == EPCGExIsolineSource::Elevation ? Values.Values[InNode] : InLattice.Heights[InNode];
+		const FValue Height = Config->ScalarSource ==EPCGExIsolineSource::Elevation ? Values.Values[InNode] : InLattice.Heights[InNode];
 		return FVector(GridPosition.X, GridPosition.Y, Height);
 	}
 
@@ -1157,7 +1145,7 @@ namespace PCGExIsolines
 			OutLine.Offset = Offset;
 			OutLine.Level = InLevels[Line.Level];
 			OutLine.LevelIndex = Line.Level;
-			OutLine.bMajor = Config->bMarkMajor && InLevels.IsMajor(Line.Level, Config->MajorEvery);
+			OutLine.bMajor = Config->bUseMajorLevels && InLevels.IsMajor(Line.Level, Config->MajorEvery);
 			if (Config->bWriteEnclosure && Line.bClosed)
 			{
 				// In lattice coordinates, so a mirrored lattice frame cannot flip it.
@@ -1273,7 +1261,7 @@ namespace PCGExIsolines
 		{
 			// Elevation rises in cm per cm, so its steepness is an angle; any other value rises per meter.
 			PCGExData::TBuffer<double>& Writer = *InWriters.Steepness;
-			if (Config->Source == EPCGExIsolineSource::Elevation)
+			if (Config->ScalarSource ==EPCGExIsolineSource::Elevation)
 			{
 				for (int32 i = 0; i < Num; i++)
 				{
@@ -1376,25 +1364,11 @@ namespace PCGExIsolines
 
 			PCGExPaths::Helpers::SetClosedLoop(OutData, Line.bClosed);
 
-			if (Config->bWriteLevel)
-			{
-				(void)PCGExData::Helpers::SetDataValue<double>(OutData, Config->LevelAttributeName, OutLine.Level);
-				Output->Tags->Set<double>(LevelTag, OutLine.Level);
-			}
+			if (Config->bWriteLevel) { PCGExIsolineSampling::SetLineValue<double>(Output, Config->LevelAttributeName, LevelTag, OutLine.Level); }
+			if (Config->bWriteLevelIndex) { PCGExIsolineSampling::SetLineValue<int32>(Output, Config->LevelIndexAttributeName, LevelIndexTag, OutLine.LevelIndex); }
+			if (Config->bWriteLineIndex) { PCGExIsolineSampling::SetLineValue<int32>(Output, Config->LineIndexAttributeName, LineIndexTag, LineIndex); }
 
-			if (Config->bWriteLevelIndex)
-			{
-				(void)PCGExData::Helpers::SetDataValue<int32>(OutData, Config->LevelIndexAttributeName, OutLine.LevelIndex);
-				Output->Tags->Set<int32>(LevelIndexTag, OutLine.LevelIndex);
-			}
-
-			if (Config->bWriteLineIndex)
-			{
-				(void)PCGExData::Helpers::SetDataValue<int32>(OutData, Config->LineIndexAttributeName, LineIndex);
-				Output->Tags->Set<int32>(LineIndexTag, LineIndex);
-			}
-
-			if (Config->bMarkMajor)
+			if (Config->bUseMajorLevels)
 			{
 				// The tag is only on major lines, so a tag filter can pick them.
 				(void)PCGExData::Helpers::SetDataValue<bool>(OutData, Config->MajorAttributeName, OutLine.bMajor);
@@ -1404,11 +1378,7 @@ namespace PCGExIsolines
 				}
 			}
 
-			if (Config->bWriteEnclosure)
-			{
-				(void)PCGExData::Helpers::SetDataValue<int32>(OutData, Config->EnclosureAttributeName, OutLine.Enclosure);
-				Output->Tags->Set<int32>(EnclosureTag, OutLine.Enclosure);
-			}
+			if (Config->bWriteEnclosure) { PCGExIsolineSampling::SetLineValue<int32>(Output, Config->EnclosureAttributeName, EnclosureTag, OutLine.Enclosure); }
 
 			Outputs[LineIndex] = Output;
 		}, 16, EParallelForFlags::Unbalanced);
@@ -1439,7 +1409,7 @@ namespace PCGExIsolines
 
 		FPointWriters Writers;
 		TSharedPtr<PCGExData::FFacade> Facade;
-		if (Config->WritesPointValues() || Config->bWriteLevel || Config->bWriteLevelIndex || Config->bWriteLineIndex || Config->bMarkMajor || Config->bWriteEnclosure)
+		if (Config->WritesPointValues() || Config->bWriteLevel || Config->bWriteLevelIndex || Config->bWriteLineIndex || Config->bUseMajorLevels || Config->bWriteEnclosure)
 		{
 			Facade = MakeShared<PCGExData::FFacade>(Output.ToSharedRef());
 			Writers.Init(Facade.ToSharedRef(), *Config, true);

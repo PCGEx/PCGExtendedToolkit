@@ -24,15 +24,15 @@ namespace PCGExIsolines
 	PCGEX_CTX_STATE(State_PrimingIsolineSurfaces)
 
 	/** Resolves what the lines follow into the config's model. False, logged, when the attribute cannot be read. */
-	bool BuildSource(FPCGExContext* InContext, const UPCGExIsolinesSettings* InSettings, FConfig& InOutConfig)
+	bool BuildSource(FPCGExContext* InContext, FConfig& InOutConfig)
 	{
-		switch (InSettings->ScalarSource)
+		switch (InOutConfig.ScalarSource)
 		{
 		case EPCGExIsolineSource::Elevation:
 			return true;
 		case EPCGExIsolineSource::Attribute:
 			{
-				const FPCGAttributePropertyInputSelector& Selector = InSettings->SourceAttribute;
+				const FPCGAttributePropertyInputSelector& Selector = InOutConfig.SourceAttribute;
 				if (Selector.GetSelection() == EPCGAttributePropertySelection::Attribute && Selector.GetAttributeName().IsNone())
 				{
 					PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("MissingSourceAttribute", "Attribute is empty."));
@@ -55,28 +55,28 @@ namespace PCGExIsolines
 	}
 
 	/** Checks the level settings and resolves the levels that do not depend on the samples. False, logged, on a bad setting. */
-	bool BuildLevels(FPCGExContext* InContext, const UPCGExIsolinesSettings* InSettings, FConfig& InOutConfig)
+	bool BuildLevels(FPCGExContext* InContext, FConfig& InOutConfig)
 	{
 		// Every numeric check below also refuses NaN and infinity, which an override can bring in.
-		const bool bValidIncrement = InSettings->LevelIncrement > 0 && FMath::IsFinite(InSettings->LevelIncrement);
+		const bool bValidIncrement = InOutConfig.LevelIncrement > 0 && FMath::IsFinite(InOutConfig.LevelIncrement);
 
-		switch (InSettings->LevelMode)
+		switch (InOutConfig.LevelMode)
 		{
 		case EPCGExIsolineLevelMode::Range:
-			if (!bValidIncrement || !FMath::IsFinite(InSettings->RangeStart) || !FMath::IsFinite(InSettings->RangeEnd))
+			if (!bValidIncrement || !FMath::IsFinite(InOutConfig.RangeStart) || !FMath::IsFinite(InOutConfig.RangeEnd))
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("InvalidRange", "Start and End must be numbers, and Increment greater than 0."));
 				return false;
 			}
 
-			if (!InOutConfig.Levels.InitRange(InSettings->RangeStart, InSettings->RangeEnd, InSettings->LevelIncrement))
+			if (!InOutConfig.Levels.InitRange(InOutConfig.RangeStart, InOutConfig.RangeEnd, InOutConfig.LevelIncrement))
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("TooManyRangeLevels", "Too many levels between Start and End: raise Increment."));
 				return false;
 			}
 			return true;
 		case EPCGExIsolineLevelMode::List:
-			if (!InOutConfig.Levels.InitList(InSettings->LevelList))
+			if (!InOutConfig.Levels.InitList(InOutConfig.LevelList))
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("TooManyListLevels", "Levels holds too many values."));
 				return false;
@@ -89,14 +89,14 @@ namespace PCGExIsolines
 			}
 			return true;
 		case EPCGExIsolineLevelMode::AutoIncrement:
-			if (!bValidIncrement || !FMath::IsFinite(InSettings->LevelOffset))
+			if (!bValidIncrement || !FMath::IsFinite(InOutConfig.LevelOffset))
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("InvalidAutoIncrement", "Offset must be a number, and Increment greater than 0."));
 				return false;
 			}
 			return true;
 		case EPCGExIsolineLevelMode::AutoCount:
-			if (InSettings->LevelCount < 1 || InSettings->LevelCount > MaxLevels)
+			if (InOutConfig.LevelCount < 1 || InOutConfig.LevelCount > MaxLevels)
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(LOCTEXT("InvalidCount", "Count must be between 1 and {0}."), FText::AsNumber(MaxLevels)));
 				return false;
@@ -110,7 +110,7 @@ namespace PCGExIsolines
 
 	/** Checks every attribute name the settings turn on. False, logged, on the first that cannot be written or that
 	 *  another output already uses. */
-	bool ValidateOutputNames(FPCGExContext* InContext, const UPCGExIsolinesSettings* InSettings)
+	bool ValidateOutputNames(FPCGExContext* InContext, const FPCGExIsolineDetails& InDetails)
 	{
 		struct FNamedOutput
 		{
@@ -120,14 +120,14 @@ namespace PCGExIsolines
 		};
 
 		const FNamedOutput NamedOutputs[] = {
-			{InSettings->bWriteLevel, InSettings->LevelAttributeName, LOCTEXT("LevelLabel", "Level")},
-			{InSettings->bWriteLevelIndex, InSettings->LevelIndexAttributeName, LOCTEXT("LevelIndexLabel", "Level Index")},
-			{InSettings->bWriteLineIndex, InSettings->LineIndexAttributeName, LOCTEXT("LineIndexLabel", "Line Index")},
-			{InSettings->bUseMajorLevels, InSettings->MajorAttributeName, LOCTEXT("MajorLabel", "Major")},
-			{InSettings->bWriteEnclosure, InSettings->EnclosureAttributeName, LOCTEXT("EnclosureLabel", "Enclosure")},
-			{InSettings->bWriteSteepness, InSettings->SteepnessAttributeName, LOCTEXT("SteepnessLabel", "Steepness")},
-			{InSettings->bWriteUphill, InSettings->UphillAttributeName, LOCTEXT("UphillLabel", "Uphill")},
-			{InSettings->bWriteNormal, InSettings->NormalAttributeName, LOCTEXT("NormalLabel", "Normal")},
+			{InDetails.bWriteLevel, InDetails.LevelAttributeName, LOCTEXT("LevelLabel", "Level")},
+			{InDetails.bWriteLevelIndex, InDetails.LevelIndexAttributeName, LOCTEXT("LevelIndexLabel", "Level Index")},
+			{InDetails.bWriteLineIndex, InDetails.LineIndexAttributeName, LOCTEXT("LineIndexLabel", "Line Index")},
+			{InDetails.bUseMajorLevels, InDetails.MajorAttributeName, LOCTEXT("MajorLabel", "Major")},
+			{InDetails.bWriteEnclosure, InDetails.EnclosureAttributeName, LOCTEXT("EnclosureLabel", "Enclosure")},
+			{InDetails.bWriteSteepness, InDetails.SteepnessAttributeName, LOCTEXT("SteepnessLabel", "Steepness")},
+			{InDetails.bWriteUphill, InDetails.UphillAttributeName, LOCTEXT("UphillLabel", "Uphill")},
+			{InDetails.bWriteNormal, InDetails.NormalAttributeName, LOCTEXT("NormalLabel", "Normal")},
 		};
 
 		for (const FNamedOutput& NamedOutput : NamedOutputs)
@@ -229,21 +229,22 @@ bool FPCGExIsolinesElement::Boot(FPCGExContext* InContext) const
 	}
 
 	PCGEX_CONTEXT_AND_SETTINGS(Isolines)
+	const FPCGExIsolineDetails& Details = Settings->Details;
 
 	// Every numeric check below also refuses NaN and infinity, which an override can bring in.
-	if (!(Settings->Resolution > 0 && FMath::IsFinite(Settings->Resolution)))
+	if (!(Details.Resolution > 0 && FMath::IsFinite(Details.Resolution)))
 	{
 		PCGE_LOG(Error, GraphAndLog, LOCTEXT("InvalidResolution", "Resolution must be greater than 0."));
 		return false;
 	}
 
-	if (!(Settings->PointExtents.X > 0 && Settings->PointExtents.Y > 0 && FMath::IsFinite(Settings->PointExtents.X) && FMath::IsFinite(Settings->PointExtents.Y)))
+	if (!(Details.PointExtents.X > 0 && Details.PointExtents.Y > 0 && FMath::IsFinite(Details.PointExtents.X) && FMath::IsFinite(Details.PointExtents.Y)))
 	{
 		PCGE_LOG(Error, GraphAndLog, LOCTEXT("InvalidExtents", "Point Extents must be greater than 0 on X and Y."));
 		return false;
 	}
 
-	switch (Settings->OutputMode)
+	switch (Details.OutputMode)
 	{
 	case EPCGExIsolineOutputMode::Paths:
 	case EPCGExIsolineOutputMode::Merged:
@@ -253,7 +254,7 @@ bool FPCGExIsolinesElement::Boot(FPCGExContext* InContext) const
 		return false;
 	}
 
-	switch (Settings->Orientation)
+	switch (Details.Orientation)
 	{
 	case EPCGExIsolineOrientation::None:
 	case EPCGExIsolineOrientation::AlongLine:
@@ -264,61 +265,28 @@ bool FPCGExIsolinesElement::Boot(FPCGExContext* InContext) const
 		return false;
 	}
 
-	if (Settings->bUseMajorLevels && Settings->MajorEvery < 1)
+	if (Details.bUseMajorLevels && Details.MajorEvery < 1)
 	{
 		PCGE_LOG(Error, GraphAndLog, LOCTEXT("InvalidMajorEvery", "Major Every must be 1 or more."));
 		return false;
 	}
 
-	if (Settings->bUseMinLength && !(Settings->MinLength >= 0 && FMath::IsFinite(Settings->MinLength)))
+	if (Details.bUseMinLength && !(Details.MinLength >= 0 && FMath::IsFinite(Details.MinLength)))
 	{
 		PCGE_LOG(Error, GraphAndLog, LOCTEXT("InvalidMinLength", "Min Length must be 0 or more."));
 		return false;
 	}
 
-	if (!PCGExIsolines::ValidateOutputNames(Context, Settings))
+	if (!PCGExIsolines::ValidateOutputNames(Context, Details))
 	{
 		return false;
 	}
 
 	PCGEX_MAKE_SHARED(Config, PCGExIsolines::FConfig)
-	Config->Source = Settings->ScalarSource;
-	Config->Resolution = Settings->Resolution;
-	Config->bAlignToLandscapeVertices = Settings->bAlignToLandscapeVertices;
-	Config->LevelMode = Settings->LevelMode;
-	Config->Increment = Settings->LevelIncrement;
-	Config->Offset = Settings->LevelOffset;
-	Config->Count = Settings->LevelCount;
-	Config->bMarkMajor = Settings->bUseMajorLevels;
-	Config->MajorEvery = Settings->MajorEvery;
-	Config->bUseMinPointCount = Settings->bUseMinPointCount;
-	Config->MinPointCount = Settings->MinPointCount;
-	Config->bUseMinLength = Settings->bUseMinLength;
-	Config->MinLength = Settings->MinLength;
-	Config->bCutAtDomain = Settings->bCutAtBounds;
-	Config->bClipToBoundingShape = Settings->bClipToBoundingShape;
-	Config->OutputMode = Settings->OutputMode;
-	Config->Orientation = Settings->Orientation;
-	Config->bOutputSurfaceAttributes = Settings->bOutputSurfaceAttributes;
+	static_cast<FPCGExIsolineDetails&>(*Config) = Details;
 	Config->OutputPin = PCGPinConstants::DefaultOutputLabel;
-	Config->PointExtents = Settings->PointExtents;
-	Config->bWriteLevel = Settings->bWriteLevel;
-	Config->LevelAttributeName = Settings->LevelAttributeName;
-	Config->bWriteLevelIndex = Settings->bWriteLevelIndex;
-	Config->LevelIndexAttributeName = Settings->LevelIndexAttributeName;
-	Config->bWriteLineIndex = Settings->bWriteLineIndex;
-	Config->LineIndexAttributeName = Settings->LineIndexAttributeName;
-	Config->MajorAttributeName = Settings->MajorAttributeName;
-	Config->bWriteEnclosure = Settings->bWriteEnclosure;
-	Config->EnclosureAttributeName = Settings->EnclosureAttributeName;
-	Config->bWriteSteepness = Settings->bWriteSteepness;
-	Config->SteepnessAttributeName = Settings->SteepnessAttributeName;
-	Config->bWriteUphill = Settings->bWriteUphill;
-	Config->UphillAttributeName = Settings->UphillAttributeName;
-	Config->bWriteNormal = Settings->bWriteNormal;
-	Config->NormalAttributeName = Settings->NormalAttributeName;
 
-	if (!PCGExIsolines::BuildSource(Context, Settings, *Config) || !PCGExIsolines::BuildLevels(Context, Settings, *Config))
+	if (!PCGExIsolines::BuildSource(Context, *Config) || !PCGExIsolines::BuildLevels(Context, *Config))
 	{
 		return false;
 	}

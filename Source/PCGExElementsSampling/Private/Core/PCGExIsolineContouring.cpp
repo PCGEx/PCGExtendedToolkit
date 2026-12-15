@@ -47,12 +47,6 @@ namespace PCGExIsolineContouring
 		int32 To = 0;
 	};
 
-	struct FLevelLines
-	{
-		TArray<FLine> Lines;
-		TArray<FVector2D> Vertices;
-	};
-
 	void ForEach(const int32 InNum, const bool bInParallel, PCGExMT::FLoopBody InBody)
 	{
 		PCGExMT::ParallelOrSequential(InNum, InBody, bInParallel ? 2 : MAX_int32, EParallelForFlags::Unbalanced);
@@ -217,7 +211,7 @@ namespace PCGExIsolineContouring
 		return bAlongV ? FVector2D(U, V + T) : FVector2D(U + T, V);
 	}
 
-	FORCEINLINE void AddVertex(FLevelLines& Out, const int32 InFirstVertex, const FVector2D& InVertex)
+	FORCEINLINE void AddVertex(FContours& Out, const int32 InFirstVertex, const FVector2D& InVertex)
 	{
 		// A level passing exactly through a node crosses several of its edges at that one point.
 		if (Out.Vertices.Num() == InFirstVertex || Out.Vertices.Last() != InVertex)
@@ -226,7 +220,7 @@ namespace PCGExIsolineContouring
 		}
 	}
 
-	void EndLine(FLevelLines& Out, const int32 InFirstVertex, const int32 InLevelIndex, const bool bInClosed)
+	void EndLine(FContours& Out, const int32 InFirstVertex, const int32 InLevelIndex, const bool bInClosed)
 	{
 		int32 Num = Out.Vertices.Num() - InFirstVertex;
 		if (bInClosed)
@@ -255,7 +249,7 @@ namespace PCGExIsolineContouring
 
 	/** Chains one level's segments into lines. InSegments holds (From << 32) | To and is sorted in place. Within a level a
 	 *  lattice edge starts at most one segment and ends at most one, so every segment has at most one successor. */
-	void StitchLevel(const FLattice& InLattice, const FValue InLevel, const int32 InLevelIndex, const TArrayView<uint64> InSegments, FLevelLines& Out)
+	void StitchLevel(const FLattice& InLattice, const FValue InLevel, const int32 InLevelIndex, const TArrayView<uint64> InSegments, FContours& Out)
 	{
 		const int32 Num = InSegments.Num();
 		Algo::Sort(InSegments);
@@ -587,12 +581,9 @@ namespace PCGExIsolines
 		FRange Total;
 		for (const FRange& Range : Blocks)
 		{
-			if (Range.bAny)
-			{
-				Total.Min = FMath::Min(Total.Min, Range.Min);
-				Total.Max = FMath::Max(Total.Max, Range.Max);
-				Total.bAny = true;
-			}
+			Total.Min = FMath::Min(Total.Min, Range.Min);
+			Total.Max = FMath::Max(Total.Max, Range.Max);
+			Total.bAny |= Range.bAny;
 		}
 
 		if (!Total.bAny)
@@ -608,12 +599,6 @@ namespace PCGExIsolines
 #pragma endregion
 
 #pragma region FContours
-
-	void FContours::Reset()
-	{
-		Lines.Reset();
-		Vertices.Reset();
-	}
 
 	double FContours::GetSignedArea(const FLine& InLine) const
 	{
@@ -771,7 +756,7 @@ namespace PCGExIsolines
 			}
 		}
 
-		TArray<FLevelLines> PerLevel;
+		TArray<FContours> PerLevel;
 		PerLevel.SetNum(ActiveLevels.Num());
 
 		{
@@ -797,7 +782,7 @@ namespace PCGExIsolines
 
 		int32 NumLines = 0;
 		int32 NumVertices = 0;
-		for (const FLevelLines& Level : PerLevel)
+		for (const FContours& Level : PerLevel)
 		{
 			NumLines += Level.Lines.Num();
 			NumVertices += Level.Vertices.Num();
@@ -805,7 +790,7 @@ namespace PCGExIsolines
 
 		OutContours.Lines.Reserve(NumLines);
 		OutContours.Vertices.Reserve(NumVertices);
-		for (const FLevelLines& Level : PerLevel)
+		for (const FContours& Level : PerLevel)
 		{
 			const int32 VertexOffset = OutContours.Vertices.Num();
 			for (FLine Line : Level.Lines)

@@ -133,7 +133,7 @@ namespace PCGExIsolines
 		 *  consecutive vertices of a line coincide. */
 		TArray<FVector2D> Vertices;
 
-		void Reset();
+		void Reset() { Lines.Reset(); Vertices.Reset(); }
 
 		TConstArrayView<FVector2D> GetVertices(const FLine& InLine) const { return MakeArrayView(Vertices.GetData() + InLine.FirstVertex, InLine.NumVertices); }
 
