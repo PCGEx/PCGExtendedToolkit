@@ -164,7 +164,7 @@ TArray<FPCGPinProperties> UPCGExIsolinesSettings::InputPinProperties() const
 		PCGEX_PIN_STATUS(Required)
 	}
 
-	PCGEX_PIN_SPATIAL(PCGExIsolines::BoundingShapeLabel, "Lines are drawn inside this shape's bounds. Without one, the component bounds are used unless Unbounded is on.", Normal)
+	PCGEX_PIN_SPATIAL(PCGExIsolines::BoundingShapeLabel, "Lines are drawn inside this shape's bounds, or inside the shape itself with Clip to Bounding Shape. Without one, the component bounds are used unless Unbounded is on.", Normal)
 
 	return PinProperties;
 }
@@ -277,6 +277,8 @@ bool FPCGExIsolinesElement::Boot(FPCGExContext* InContext) const
 	Config->MinPointCount = Settings->MinPointCount;
 	Config->bUseMinLength = Settings->bUseMinLength;
 	Config->MinLength = Settings->MinLength;
+	Config->bCutAtDomain = Settings->bCutAtBounds;
+	Config->bClipToBoundingShape = Settings->bClipToBoundingShape;
 	Config->OutputMode = Settings->OutputMode;
 	Config->Orientation = Settings->Orientation;
 	Config->bOutputSurfaceAttributes = Settings->bOutputSurfaceAttributes;
@@ -306,13 +308,15 @@ bool FPCGExIsolinesElement::Boot(FPCGExContext* InContext) const
 	Context->Config = Config;
 
 	// Without a bounding shape, a bounded run falls back to the component bounds; no valid bounds means nothing to contour.
+	const UPCGSpatialData* BoundingShape = nullptr;
 	FBox BoundingShapeBounds(EForceInit::ForceInit);
 	bool bNoOperation = false;
 
 	if (!Settings->bUnbounded)
 	{
 		bool bUnionWasCreated = false;
-		if (const UPCGSpatialData* BoundingShape = PCGSettingsHelpers::ComputeBoundingShape(Context, PCGExIsolines::BoundingShapeLabel, bUnionWasCreated))
+		BoundingShape = PCGSettingsHelpers::ComputeBoundingShape(Context, PCGExIsolines::BoundingShapeLabel, bUnionWasCreated);
+		if (BoundingShape)
 		{
 			if (bUnionWasCreated)
 			{
@@ -344,6 +348,7 @@ bool FPCGExIsolinesElement::Boot(FPCGExContext* InContext) const
 		PCGEX_MAKE_SHARED(Job, PCGExIsolines::FSurfaceJob)
 		Job->Config = Config;
 		Job->Surface = Surface;
+		Job->BoundingShape = BoundingShape;
 		Job->Tags = TaggedData.Tags;
 
 		if (bMerged)

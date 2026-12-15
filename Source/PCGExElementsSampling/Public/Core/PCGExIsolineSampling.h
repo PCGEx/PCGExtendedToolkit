@@ -12,6 +12,7 @@
 #include "PCGExIsolineSampling.generated.h"
 
 class UPCGBasePointData;
+class UPCGSpatialData;
 class UPCGSurfaceData;
 struct FPCGExContext;
 
@@ -84,6 +85,12 @@ namespace PCGExIsolines
 		bool bUseMinLength = false;
 		double MinLength = 100;
 
+		/** Contours every cell the domain touches and cuts the lines at the domain's border, instead of whole cells. */
+		bool bCutAtDomain = false;
+
+		/** Drops the pieces of line whose middle lies outside the job's bounding shape. */
+		bool bClipToBoundingShape = false;
+
 		EPCGExIsolineOutputMode OutputMode = EPCGExIsolineOutputMode::Paths;
 		FName OutputPin = NAME_None;
 		EPCGExIsolineOrientation Orientation = EPCGExIsolineOrientation::AlongLine;
@@ -130,6 +137,9 @@ namespace PCGExIsolines
 		TSharedPtr<const FConfig> Config;
 		const UPCGSurfaceData* Surface = nullptr;
 
+		/** Read only with Clip to Bounding Shape on; null clips nothing. */
+		const UPCGSpatialData* BoundingShape = nullptr;
+
 		/** Tags of the surface's input, forwarded to every output. */
 		TSet<FString> Tags;
 
@@ -138,7 +148,8 @@ namespace PCGExIsolines
 		TArray<TSharedPtr<PCGExData::FPointIO>> Outputs;
 
 		/** Contoured area in grid space. A lattice cell belongs to this job when its (I, J) node lies in [Min, Max) in XY, so
-		 *  jobs over adjacent domains share no cell and leave none out. */
+		 *  jobs over adjacent domains share no cell and leave none out. Cutting at the domain instead takes every cell the
+		 *  domain touches and cuts the lines at its border. */
 		FBox Domain = FBox(EForceInit::ForceInit);
 
 		/** Initializes an output from the surface; its metadata is inherited only with surface attributes on. */
@@ -182,7 +193,9 @@ namespace PCGExIsolines
 
 		/** Grid-space position of world lattice node (InI, InJ). */
 		FVector2D GetNodePosition(int32 InI, int32 InJ) const;
-		bool OwnsCell(int32 InI, int32 InJ) const;
+
+		/** Whether this job contours world lattice cell (InI, InJ). */
+		bool TakesCell(int32 InI, int32 InJ) const;
 
 		bool BuildLattice(FPCGExContext* InContext, FSurfaceLattice& OutLattice) const;
 		bool Sample(FPCGExContext* InContext, FSurfaceLattice& InOutLattice);
@@ -198,6 +211,12 @@ namespace PCGExIsolines
 		/** Horizontal gradient of the contoured value, per cm, and the surface's up-facing normal. */
 		void GetNodeFrame(const FSurfaceLattice& InLattice, int32 InNode, FVector2D& OutGradient, FVector& OutNormal) const;
 		void GetVertexFrame(const FSurfaceLattice& InLattice, const FVector2D& InVertex, FVector2D& OutGradient, FVector& OutNormal) const;
+
+		/** Cuts the lines at the domain's border. A cut point is no longer on a lattice edge. */
+		void CutAtDomain(const FSurfaceLattice& InLattice, FContours& InOutContours, TArray<FVector>& InOutPositions) const;
+
+		/** Drops the segments whose middle the bounding shape does not hold. Lines end within a segment of the shape. */
+		void ClipToBoundingShape(FContours& InOutContours, TArray<FVector>& InOutPositions) const;
 
 		/** Applies the minimum filters and resolves each kept line's values. */
 		void SelectLines(const FLevelSet& InLevels, const FContours& InContours, TConstArrayView<FVector> InPositions, TArray<FOutputLine>& OutLines) const;

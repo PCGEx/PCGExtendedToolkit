@@ -14,6 +14,7 @@
 #include "Data/PCGExDataTags.h"
 #include "Data/PCGExPointIO.h"
 #include "Data/PCGPointArrayData.h"
+#include "Data/PCGSpatialData.h"
 #include "Data/PCGSurfaceData.h"
 #include "Helpers/PCGExPointArrayDataHelpers.h"
 #include "Helpers/PCGHelpers.h"
@@ -94,6 +95,190 @@ namespace PCGExIsolineSampling
 		{
 			OutNodeB = OutNodeA + InLattice.NumU;
 		}
+	}
+
+	/** The part [OutStart, OutEnd] of the segment from InA to InB, as fractions, that InBox holds, border included. False for
+	 *  none. */
+	bool ClipSegmentToBox(const FBox2D& InBox, const FVector2D& InA, const FVector2D& InB, double& OutStart, double& OutEnd)
+	{
+		OutStart = 0;
+		OutEnd = 1;
+
+		const auto ClipAxis = [&](const double InFrom, const double InTo, const double InMin, const double InMax)
+		{
+			const double Delta = InTo - InFrom;
+			if (Delta == 0)
+			{
+				return InFrom >= InMin && InFrom <= InMax;
+			}
+
+			double Enter = (InMin - InFrom) / Delta;
+			double Leave = (InMax - InFrom) / Delta;
+			if (Enter > Leave)
+			{
+				Swap(Enter, Leave);
+			}
+
+			OutStart = FMath::Max(OutStart, Enter);
+			OutEnd = FMath::Min(OutEnd, Leave);
+			return OutStart <= OutEnd;
+		};
+
+		return ClipAxis(InA.X, InB.X, InBox.Min.X, InBox.Max.X) && ClipAxis(InA.Y, InB.Y, InBox.Min.Y, InBox.Max.Y);
+	}
+
+	/** What is kept of the segment from vertex InA to the next vertex InB: the part [OutStart, OutEnd] of it, as fractions.
+	 *  False for nothing. */
+	using FKeepSegment = TFunctionRef<bool(int32 InA, int32 InB, double& OutStart, double& OutEnd)>;
+
+	/** Rebuilds the lines from the kept parts of their segments. A line of InWholeLines stays as it is; any other comes out
+	 *  as its runs of kept parts, each an open line, unless nothing of a closed line was cut. */
+	void ClipLines(FContours& InOutContours, TArray<FVector>& InOutPositions, const TConstArrayView<int8> InWholeLines, FKeepSegment InKeep)
+	{
+		const TArray<FVector2D>& Vertices = InOutContours.Vertices;
+
+		FContours Result;
+		TArray<FVector> ResultPositions;
+		Result.Lines.Reserve(InOutContours.Lines.Num());
+		Result.Vertices.Reserve(Vertices.Num());
+		ResultPositions.Reserve(InOutPositions.Num());
+
+		const auto Emit = [&](const int32 InLevel, const TConstArrayView<FVector2D> InVertices, const TConstArrayView<FVector> InPositions, const bool bInClosed)
+		{
+			FLine& Line = Result.Lines.Emplace_GetRef();
+			Line.Level = InLevel;
+			Line.FirstVertex = Result.Vertices.Num();
+			Line.NumVertices = InVertices.Num();
+			Line.bClosed = bInClosed;
+			Result.Vertices.Append(InVertices);
+			ResultPositions.Append(InPositions);
+		};
+
+		// The runs of the line being cut, as [X, Y) ranges of the two arrays.
+		TArray<FVector2D> RunVertices;
+		TArray<FVector> RunPositions;
+		TArray<FIntPoint> Runs;
+
+		const auto AddPoint = [&](const int32 InA, const int32 InB, const double InAlpha)
+		{
+			if (InAlpha <= 0)
+			{
+				RunVertices.Add(Vertices[InA]);
+				RunPositions.Add(InOutPositions[InA]);
+			}
+			else if (InAlpha >= 1)
+			{
+				RunVertices.Add(Vertices[InB]);
+				RunPositions.Add(InOutPositions[InB]);
+			}
+			else
+			{
+				RunVertices.Add(FMath::Lerp(Vertices[InA], Vertices[InB], InAlpha));
+				RunPositions.Add(FMath::Lerp(InOutPositions[InA], InOutPositions[InB], InAlpha));
+			}
+		};
+
+		const auto EmitRun = [&](const int32 InLevel, const FIntPoint& InRun, const bool bInClosed)
+		{
+			Emit(InLevel, MakeArrayView(RunVertices.GetData() + InRun.X, InRun.Y - InRun.X), MakeArrayView(RunPositions.GetData() + InRun.X, InRun.Y - InRun.X), bInClosed);
+		};
+
+		for (int32 LineIndex = 0; LineIndex < InOutContours.Lines.Num(); LineIndex++)
+		{
+			const FLine Line = InOutContours.Lines[LineIndex];
+			if (InWholeLines[LineIndex])
+			{
+				Emit(Line.Level, InOutContours.GetVertices(Line), MakeArrayView(InOutPositions.GetData() + Line.FirstVertex, Line.NumVertices), Line.bClosed);
+				continue;
+			}
+
+			RunVertices.Reset();
+			RunPositions.Reset();
+			Runs.Reset();
+
+			const int32 NumSegments = Line.bClosed ? Line.NumVertices : Line.NumVertices - 1;
+			int32 RunStart = INDEX_NONE;
+			bool bStartsOnFirstVertex = false;
+
+			const auto EndRun = [&]()
+			{
+				if (RunStart != INDEX_NONE)
+				{
+					Runs.Add(FIntPoint(RunStart, RunVertices.Num()));
+					RunStart = INDEX_NONE;
+				}
+			};
+
+			for (int32 Segment = 0; Segment < NumSegments; Segment++)
+			{
+				const int32 A = Line.FirstVertex + Segment;
+				const int32 B = Line.FirstVertex + (Segment + 1) % Line.NumVertices;
+
+				double Start = 0;
+				double End = 1;
+				if (!InKeep(A, B, Start, End) || !(End > Start))
+				{
+					EndRun();
+					continue;
+				}
+
+				if (RunStart == INDEX_NONE || Start > 0)
+				{
+					EndRun();
+					RunStart = RunVertices.Num();
+					AddPoint(A, B, Start);
+					bStartsOnFirstVertex |= Segment == 0 && Start <= 0;
+				}
+
+				AddPoint(A, B, End);
+				if (End < 1)
+				{
+					EndRun();
+				}
+			}
+
+			// Still running after a closed line's last segment: the run is back on the first vertex.
+			const bool bEndsOnFirstVertex = Line.bClosed && RunStart != INDEX_NONE;
+			EndRun();
+
+			if (Runs.IsEmpty())
+			{
+				continue;
+			}
+
+			if (!bEndsOnFirstVertex || !bStartsOnFirstVertex)
+			{
+				for (const FIntPoint& Run : Runs)
+				{
+					EmitRun(Line.Level, Run, false);
+				}
+
+				continue;
+			}
+
+			if (Runs.Num() == 1)
+			{
+				// Nothing was cut: the loop, its first vertex repeated at the end.
+				EmitRun(Line.Level, FIntPoint(Runs[0].X, Runs[0].Y - 1), true);
+				continue;
+			}
+
+			// The last run carries on into the first one, through the vertex they share.
+			const FIntPoint FirstRun = Runs[0];
+			const FIntPoint LastRun = Runs.Last();
+			EmitRun(Line.Level, LastRun, false);
+			Result.Lines.Last().NumVertices += FirstRun.Y - FirstRun.X - 1;
+			Result.Vertices.Append(RunVertices.GetData() + FirstRun.X + 1, FirstRun.Y - FirstRun.X - 1);
+			ResultPositions.Append(RunPositions.GetData() + FirstRun.X + 1, FirstRun.Y - FirstRun.X - 1);
+
+			for (int32 Run = 1; Run + 1 < Runs.Num(); Run++)
+			{
+				EmitRun(Line.Level, Runs[Run], false);
+			}
+		}
+
+		InOutContours = MoveTemp(Result);
+		InOutPositions = MoveTemp(ResultPositions);
 	}
 }
 
@@ -183,10 +368,22 @@ namespace PCGExIsolines
 		return Frame.Origin + Frame.AxisU * (Frame.Step.X * InI) + Frame.AxisV * (Frame.Step.Y * InJ);
 	}
 
-	bool FSurfaceJob::OwnsCell(const int32 InI, const int32 InJ) const
+	bool FSurfaceJob::TakesCell(const int32 InI, const int32 InJ) const
 	{
-		const FVector2D Position = GetNodePosition(InI, InJ);
-		return Position.X >= DomainXY.Min.X && Position.X < DomainXY.Max.X && Position.Y >= DomainXY.Min.Y && Position.Y < DomainXY.Max.Y;
+		if (!Config->bCutAtDomain)
+		{
+			const FVector2D Position = GetNodePosition(InI, InJ);
+			return Position.X >= DomainXY.Min.X && Position.X < DomainXY.Max.X && Position.Y >= DomainXY.Min.Y && Position.Y < DomainXY.Max.Y;
+		}
+
+		// Every cell whose box overlaps the domain's: at worst a few more than the domain touches, and the cut drops
+		// what they draw outside it. A cell that only shares a border with the domain is left to the next domain.
+		FBox2D Cell(EForceInit::ForceInit);
+		Cell += GetNodePosition(InI, InJ);
+		Cell += GetNodePosition(InI + 1, InJ);
+		Cell += GetNodePosition(InI, InJ + 1);
+		Cell += GetNodePosition(InI + 1, InJ + 1);
+		return Cell.Max.X > DomainXY.Min.X && Cell.Min.X < DomainXY.Max.X && Cell.Max.Y > DomainXY.Min.Y && Cell.Min.Y < DomainXY.Max.Y;
 	}
 
 	bool FSurfaceJob::Prepare(FPCGExContext* InContext, const FBox& InDomain)
@@ -229,7 +426,7 @@ namespace PCGExIsolines
 			MaxV = FMath::Max(MaxV, V);
 		}
 
-		// One cell of margin each side: a landscape frame's axes are only near orthonormal. OwnsCell decides in Run().
+		// One cell of margin each side: a landscape frame's axes are only near orthonormal. TakesCell decides in Run().
 		const double FirstU = FMath::FloorToDouble(MinU) - 1;
 		const double FirstV = FMath::FloorToDouble(MinV) - 1;
 		const double EndU = FMath::CeilToDouble(MaxU) + 2;
@@ -315,6 +512,16 @@ namespace PCGExIsolines
 		TArray<FVector> Positions;
 		BuildPositions(Lattice, *Levels, Contours, Positions);
 
+		if (Config->bCutAtDomain)
+		{
+			CutAtDomain(Lattice, Contours, Positions);
+		}
+
+		if (Config->bClipToBoundingShape && BoundingShape)
+		{
+			ClipToBoundingShape(Contours, Positions);
+		}
+
 		TArray<FOutputLine> Lines;
 		SelectLines(*Levels, Contours, Positions, Lines);
 
@@ -345,18 +552,18 @@ namespace PCGExIsolines
 		TArray<FIntPoint> Spans;
 		Spans.SetNumUninitialized(NumCandidateRows);
 
-		// The owned cells of a row are contiguous: the node position is monotone along a row and the domain is a box.
+		// The cells taken in a row are contiguous: the node position is monotone along a row and the domain is a box.
 		PCGExMT::ParallelOrSequential(NumCandidateRows, [&](const int32 Row)
 		{
 			const int32 J = CandidateMin.Y + Row;
 			int32 First = CandidateMin.X;
 			int32 End = CandidateMax.X;
-			while (First < End && !OwnsCell(First, J))
+			while (First < End && !TakesCell(First, J))
 			{
 				First++;
 			}
 
-			while (End > First && !OwnsCell(End - 1, J))
+			while (End > First && !TakesCell(End - 1, J))
 			{
 				End--;
 			}
@@ -658,23 +865,115 @@ namespace PCGExIsolines
 
 	void FSurfaceJob::GetVertexFrame(const FSurfaceLattice& InLattice, const FVector2D& InVertex, FVector2D& OutGradient, FVector& OutNormal) const
 	{
-		int32 NodeA = 0;
-		int32 NodeB = 0;
-		double Alpha = 0;
-		PCGExIsolineSampling::GetVertexEdge(InLattice.Values, InVertex, NodeA, NodeB, Alpha);
+		const FLattice& Values = InLattice.Values;
+		const int32 I = FMath::Clamp(FMath::FloorToInt32(InVertex.X), 0, Values.NumU - 1);
+		const int32 J = FMath::Clamp(FMath::FloorToInt32(InVertex.Y), 0, Values.NumV - 1);
+		const double AlongU = FMath::Clamp(InVertex.X - I, 0.0, 1.0);
+		const double AlongV = FMath::Clamp(InVertex.Y - J, 0.0, 1.0);
 
-		GetNodeFrame(InLattice, NodeA, OutGradient, OutNormal);
-		if (NodeB == NodeA)
+		// Bilinear over the cell. A vertex on a lattice edge weighs that edge's two nodes only; a cut point, which sits
+		// inside a contoured cell, weighs its four.
+		const double Weights[4] = {(1 - AlongU) * (1 - AlongV), AlongU * (1 - AlongV), (1 - AlongU) * AlongV, AlongU * AlongV};
+		const int32 Offsets[4] = {0, 1, Values.NumU, Values.NumU + 1};
+
+		OutGradient = FVector2D::ZeroVector;
+		FVector NormalSum = FVector::ZeroVector;
+		for (int32 Corner = 0; Corner < 4; Corner++)
+		{
+			if (Weights[Corner] <= 0)
+			{
+				continue;
+			}
+
+			FVector2D Gradient = FVector2D::ZeroVector;
+			FVector Normal = FVector::UpVector;
+			GetNodeFrame(InLattice, Values.GetNode(I, J) + Offsets[Corner], Gradient, Normal);
+			OutGradient += Gradient * Weights[Corner];
+			NormalSum += Normal * Weights[Corner];
+		}
+
+		OutNormal = NormalSum.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	}
+
+	void FSurfaceJob::CutAtDomain(const FSurfaceLattice& InLattice, FContours& InOutContours, TArray<FVector>& InOutPositions) const
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PCGExIsolines::FSurfaceJob::CutAtDomain);
+
+		const int32 NumLines = InOutContours.Lines.Num();
+		TArray<int8> WholeLines;
+		WholeLines.SetNumUninitialized(NumLines);
+
+		// The domain is convex: a line with every vertex in it has every segment in it.
+		PCGExMT::ParallelOrSequential(NumLines, [&](const int32 LineIndex)
+		{
+			bool bWhole = true;
+			for (const FVector2D& Vertex : InOutContours.GetVertices(InOutContours.Lines[LineIndex]))
+			{
+				const FVector2D Position = GetVertexGridPosition(InLattice, Vertex);
+				if (Position.X < DomainXY.Min.X || Position.X > DomainXY.Max.X || Position.Y < DomainXY.Min.Y || Position.Y > DomainXY.Max.Y)
+				{
+					bWhole = false;
+					break;
+				}
+			}
+
+			WholeLines[LineIndex] = bWhole ? 1 : 0;
+		}, 64, EParallelForFlags::Unbalanced);
+
+		if (!WholeLines.Contains(0))
 		{
 			return;
 		}
 
-		FVector2D GradientB = FVector2D::ZeroVector;
-		FVector NormalB = FVector::UpVector;
-		GetNodeFrame(InLattice, NodeB, GradientB, NormalB);
+		const TArray<FVector2D>& Vertices = InOutContours.Vertices;
+		PCGExIsolineSampling::ClipLines(InOutContours, InOutPositions, WholeLines, [&](const int32 InA, const int32 InB, double& OutStart, double& OutEnd)
+		{
+			return PCGExIsolineSampling::ClipSegmentToBox(DomainXY, GetVertexGridPosition(InLattice, Vertices[InA]), GetVertexGridPosition(InLattice, Vertices[InB]), OutStart, OutEnd);
+		});
+	}
 
-		OutGradient = FMath::Lerp(OutGradient, GradientB, Alpha);
-		OutNormal = FMath::Lerp(OutNormal, NormalB, Alpha).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	void FSurfaceJob::ClipToBoundingShape(FContours& InOutContours, TArray<FVector>& InOutPositions) const
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PCGExIsolines::FSurfaceJob::ClipToBoundingShape);
+
+		const int32 NumLines = InOutContours.Lines.Num();
+		const FBox LocalBounds(-Config->PointExtents, Config->PointExtents);
+
+		// Per vertex: whether the shape holds the middle of the segment to the next vertex. An open line's last has none.
+		TArray<int8> KeptSegments;
+		KeptSegments.SetNumZeroed(InOutPositions.Num());
+		TArray<int8> WholeLines;
+		WholeLines.SetNumUninitialized(NumLines);
+
+		PCGExMT::ParallelOrSequential(NumLines, [&](const int32 LineIndex)
+		{
+			const FLine& Line = InOutContours.Lines[LineIndex];
+			const int32 NumSegments = Line.bClosed ? Line.NumVertices : Line.NumVertices - 1;
+
+			bool bWhole = true;
+			for (int32 Segment = 0; Segment < NumSegments; Segment++)
+			{
+				const int32 A = Line.FirstVertex + Segment;
+				const int32 B = Line.FirstVertex + (Segment + 1) % Line.NumVertices;
+
+				FPCGPoint Point;
+				const bool bKept = BoundingShape->SamplePoint(FTransform((InOutPositions[A] + InOutPositions[B]) * 0.5), LocalBounds, Point, nullptr);
+				KeptSegments[A] = bKept ? 1 : 0;
+				bWhole &= bKept;
+			}
+
+			WholeLines[LineIndex] = bWhole ? 1 : 0;
+		}, 16, EParallelForFlags::Unbalanced);
+
+		if (!WholeLines.Contains(0))
+		{
+			return;
+		}
+
+		PCGExIsolineSampling::ClipLines(InOutContours, InOutPositions, WholeLines, [&](const int32 InA, const int32 InB, double& OutStart, double& OutEnd)
+		{
+			return KeptSegments[InA] != 0;
+		});
 	}
 
 	void FSurfaceJob::SelectLines(const FLevelSet& InLevels, const FContours& InContours, const TConstArrayView<FVector> InPositions, TArray<FOutputLine>& OutLines) const

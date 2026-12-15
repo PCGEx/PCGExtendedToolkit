@@ -125,6 +125,16 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Filtering", meta = (ClampMin = "0", PCG_Overridable, DisplayName = "Min Length", EditCondition = "bUseMinLength"))
 	double MinLength = 100;
 
+	/** Cut lines exactly at the bounds they are drawn in. Off, they stop on whole lattice cells: partitions still meet
+	 *  without overlap or gap, but a line can end up to one cell off the bounds. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Filtering", meta = (PCG_Overridable))
+	bool bCutAtBounds = false;
+
+	/** Drop the parts of a line outside the Bounding Shape itself, not only outside its bounds; lines end within one
+	 *  cell of the shape. On partitions, turn Cut at Bounds on with it, or their seams can show gaps. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Filtering", meta = (PCG_Overridable))
+	bool bClipToBoundingShape = false;
+
 	/** What the lines come out as. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Settings|Output", meta = (PCG_Overridable))
 	EPCGExIsolineOutputMode OutputMode = EPCGExIsolineOutputMode::Paths;
