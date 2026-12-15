@@ -71,6 +71,10 @@ namespace PCGExIsolines
 		/** Subtracted from every stored value, and from the levels, so FValue keeps its precision far from zero. */
 		double Bias = 0;
 
+		/** World index of node (0, 0). Vertices come out offset by it, so two lattices that hold the same world nodes give
+		 *  the same vertex for the same crossing, to the bit. */
+		FIntPoint Origin = FIntPoint::ZeroValue;
+
 		TArray<FValue> Values;
 
 		/** 1 where the sample exists, one byte per node so blocks of nodes can be written from several threads. A cell with
@@ -81,7 +85,8 @@ namespace PCGExIsolines
 		 *  Two lattices that share nodes and split their cells this way draw each line piece once. */
 		TArray<FIntPoint> RowSpans;
 
-		/** Every sample starts missing, with no row spans. False below 2 nodes on an axis or above MaxLatticeNodes. */
+		/** Every sample starts missing, with no row spans and no origin. False below 2 nodes on an axis or above
+		 *  MaxLatticeNodes. */
 		bool Init(int32 InNumU, int32 InNumV, double InBias = 0);
 
 		int32 NumNodes() const { return NumU * NumV; }
@@ -124,7 +129,8 @@ namespace PCGExIsolines
 		 *  the order does not depend on threading. An open line has 2 vertices or more, a closed one 3 or more. */
 		TArray<FLine> Lines;
 
-		/** Lattice coordinates: (I, J) is node (I, J). No two consecutive vertices of a line coincide. */
+		/** Lattice coordinates, offset by the lattice's origin: (Origin.X + I, Origin.Y + J) is node (I, J). No two
+		 *  consecutive vertices of a line coincide. */
 		TArray<FVector2D> Vertices;
 
 		void Reset();

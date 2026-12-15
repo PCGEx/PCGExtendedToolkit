@@ -108,7 +108,8 @@ namespace PCGExIsolines
 		}
 	}
 
-	/** Checks every attribute name the settings turn on. False, logged, on the first that cannot be written. */
+	/** Checks every attribute name the settings turn on. False, logged, on the first that cannot be written or that
+	 *  another output already uses. */
 	bool ValidateOutputNames(FPCGExContext* InContext, const UPCGExIsolinesSettings* InSettings)
 	{
 		struct FNamedOutput
@@ -131,10 +132,27 @@ namespace PCGExIsolines
 
 		for (const FNamedOutput& NamedOutput : NamedOutputs)
 		{
-			if (NamedOutput.bUsed && !PCGExMetaHelpers::IsWritableAttributeName(NamedOutput.Name))
+			if (!NamedOutput.bUsed)
+			{
+				continue;
+			}
+
+			if (!PCGExMetaHelpers::IsWritableAttributeName(NamedOutput.Name))
 			{
 				PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(LOCTEXT("InvalidOutputName", "{0} is not a valid attribute name."), NamedOutput.Label));
 				return false;
+			}
+
+			// Two outputs under one name would overwrite each other.
+			for (const FNamedOutput* Earlier = NamedOutputs; Earlier != &NamedOutput; Earlier++)
+			{
+				if (Earlier->bUsed && Earlier->Name == NamedOutput.Name)
+				{
+					PCGE_LOG_C(Error, GraphAndLog, InContext, FText::Format(
+						LOCTEXT("DuplicateOutputName", "{0} and {1} are both written to '{2}': give each its own attribute name."),
+						Earlier->Label, NamedOutput.Label, FText::FromName(NamedOutput.Name)));
+					return false;
+				}
 			}
 		}
 
@@ -463,9 +481,11 @@ bool FPCGExIsolinesElement::AdvanceWork(FPCGExContext* InContext, const UPCGExSe
 	PCGEX_ON_ASYNC_STATE_READY(PCGExCommon::States::State_WaitingOnAsyncWork)
 	{
 		TSet<FName> MissingAttributes;
+		bool bAnyDomainHoldsNoNode = false;
 		for (const TSharedPtr<PCGExIsolines::FSurfaceJob>& Job : Context->Jobs)
 		{
 			MissingAttributes.Append(Job->MissingAttributes);
+			bAnyDomainHoldsNoNode |= Job->bDomainHoldsNoNode;
 			for (const TSharedPtr<PCGExData::FPointIO>& Output : Job->Outputs)
 			{
 				if (Output)
@@ -473,6 +493,11 @@ bool FPCGExIsolinesElement::AdvanceWork(FPCGExContext* InContext, const UPCGExSe
 					(void)Output->StageOutput(Context);
 				}
 			}
+		}
+
+		if (bAnyDomainHoldsNoNode)
+		{
+			PCGE_LOG(Warning, GraphAndLog, LOCTEXT("NoLatticeNode", "No lattice node falls inside the bounds of a surface, so no line was drawn there: lower Resolution or turn Cut at Bounds on."));
 		}
 
 		if (!MissingAttributes.IsEmpty() && !Context->bQuietMissingAttributeError)

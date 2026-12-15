@@ -47,6 +47,13 @@ namespace PCGExIsolineSampling
 	/** A gradient shorter than this, per cm, has no direction: Uphill is zero there. */
 	constexpr double FlatGradient = 1e-12;
 
+	/** A node that fails to project next to one that did is projected again from this fraction of a lattice step off its
+	 *  position: UPCGLandscapeData::ProjectPoint rejects the vertices on a landscape's +X and +Y edges. */
+	constexpr double RimPull = 1e-6;
+
+	/** Where to pull from, tried in this order. The order is fixed so every job samples a rim node the same way. */
+	constexpr int32 RimDirections[8][2] = {{-1, 0}, {0, -1}, {-1, -1}, {1, 0}, {0, 1}, {1, 1}, {-1, 1}, {1, -1}};
+
 	void LogLatticeTooLarge(FPCGExContext* InContext)
 	{
 		PCGE_LOG_C(Error, GraphAndLog, InContext, LOCTEXT("LatticeTooLarge", "The lattice would need too many nodes for this area: raise Resolution."));
@@ -74,14 +81,33 @@ namespace PCGExIsolineSampling
 		OutLast = FMath::Min(OutLast, InLattice.NumU - 1);
 	}
 
-	/** A vertex sits on a lattice edge, so at most one of its coordinates has a fraction: the way along that edge, from
-	 *  OutNodeA to OutNodeB. The two are the same node when the vertex sits on one. */
+	/** Whether any of the eight nodes around lattice node (InI, InJ) holds a sample. */
+	bool HasSampledNeighbor(const FLattice& InLattice, const int32 InI, const int32 InJ)
+	{
+		for (int32 J = FMath::Max(0, InJ - 1); J <= FMath::Min(InLattice.NumV - 1, InJ + 1); J++)
+		{
+			for (int32 I = FMath::Max(0, InI - 1); I <= FMath::Min(InLattice.NumU - 1, InI + 1); I++)
+			{
+				if (InLattice.Valid[InLattice.GetNode(I, J)])
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	/** A vertex on a lattice edge has at most one coordinate with a fraction: the way along that edge, from OutNodeA to
+	 *  OutNodeB. The two are the same node when the vertex sits on one. Not for a cut point, which is off the edges. */
 	void GetVertexEdge(const FLattice& InLattice, const FVector2D& InVertex, int32& OutNodeA, int32& OutNodeB, double& OutAlpha)
 	{
-		const int32 I = FMath::Clamp(FMath::FloorToInt32(InVertex.X), 0, InLattice.NumU - 1);
-		const int32 J = FMath::Clamp(FMath::FloorToInt32(InVertex.Y), 0, InLattice.NumV - 1);
-		const double AlongU = InVertex.X - I;
-		const double AlongV = InVertex.Y - J;
+		const double LocalU = InVertex.X - InLattice.Origin.X;
+		const double LocalV = InVertex.Y - InLattice.Origin.Y;
+		const int32 I = FMath::Clamp(FMath::FloorToInt32(LocalU), 0, InLattice.NumU - 1);
+		const int32 J = FMath::Clamp(FMath::FloorToInt32(LocalV), 0, InLattice.NumV - 1);
+		const double AlongU = LocalU - I;
+		const double AlongV = LocalV - J;
 
 		OutNodeA = InLattice.GetNode(I, J);
 		OutNodeB = OutNodeA;
@@ -94,6 +120,22 @@ namespace PCGExIsolineSampling
 		else if (AlongV > 0 && J + 1 < InLattice.NumV)
 		{
 			OutNodeB = OutNodeA + InLattice.NumU;
+		}
+	}
+
+	/** Writes one value on InNum points from InOffset on. A null writer writes nothing. */
+	template <typename T>
+	void FillValue(const TSharedPtr<PCGExData::TBuffer<T>>& InWriter, const int32 InOffset, const int32 InNum, const T& InValue)
+	{
+		if (!InWriter)
+		{
+			return;
+		}
+
+		PCGExData::TBuffer<T>& Writer = *InWriter;
+		for (int32 i = 0; i < InNum; i++)
+		{
+			Writer.SetValue(InOffset + i, InValue);
 		}
 	}
 
@@ -284,11 +326,9 @@ namespace PCGExIsolineSampling
 
 namespace PCGExIsolines
 {
-	/** One job's samples. Lattice node (0, 0) is world lattice node (I0, J0). */
+	/** One job's samples. The lattice's origin is the world lattice index of its node (0, 0). */
 	struct FSurfaceLattice
 	{
-		int32 I0 = 0;
-		int32 J0 = 0;
 		FLattice Values;
 
 		/** Attribute source only: world Z per node, less the elevation bias. */
@@ -388,19 +428,35 @@ namespace PCGExIsolines
 
 	bool FSurfaceJob::Prepare(FPCGExContext* InContext, const FBox& InDomain)
 	{
+		if (!Config || !Surface || !InDomain.IsValid)
+		{
+			bPrepared = false;
+			return false;
+		}
+
+		// The frame of a tilted landscape is taken back through the pre-projection, which Prepare sets up again below.
+		PCGExDensitySampling::FPreProjection FramePreProjection;
+		FramePreProjection.Init(InDomain, Surface->GetTransform());
+		return Prepare(InContext, InDomain, PCGExSurfaceSampling::MakeLatticeFrame(InContext, Surface, FramePreProjection, Config->Resolution, Config->bAlignToLandscapeVertices));
+	}
+
+	bool FSurfaceJob::Prepare(FPCGExContext* InContext, const FBox& InDomain, const PCGExSurfaceSampling::FLatticeFrame& InFrame)
+	{
 		using namespace PCGExIsolineSampling;
 
 		bPrepared = false;
+		bDomainHoldsNoNode = false;
 		Domain = InDomain;
 
-		if (!Config || !Surface || !Domain.IsValid || Domain.Max.X <= Domain.Min.X || Domain.Max.Y <= Domain.Min.Y)
+		if (!Config || !Surface || !Domain.IsValid || Domain.Max.X <= Domain.Min.X || Domain.Max.Y <= Domain.Min.Y
+			|| !(InFrame.Step.X > 0 && InFrame.Step.Y > 0))
 		{
 			return false;
 		}
 
 		const FTransform SurfaceTransform = Surface->GetTransform();
 		PreProjection.Init(Domain, SurfaceTransform);
-		Frame = PCGExSurfaceSampling::MakeLatticeFrame(InContext, Surface, PreProjection, Config->Resolution, Config->bAlignToLandscapeVertices);
+		Frame = InFrame;
 		DomainXY = FBox2D(FVector2D(Domain.Min), FVector2D(Domain.Max));
 
 		bKeepNodePositions = PreProjection.bNeedsLocalTransformation && !FMath::IsNearlyEqual(SurfaceTransform.GetRotation().GetUpVector().Z, 1.0, UpTolerance);
@@ -544,7 +600,7 @@ namespace PCGExIsolines
 		}
 	}
 
-	bool FSurfaceJob::BuildLattice(FPCGExContext* InContext, FSurfaceLattice& OutLattice) const
+	bool FSurfaceJob::BuildLattice(FPCGExContext* InContext, FSurfaceLattice& OutLattice)
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PCGExIsolines::FSurfaceJob::BuildLattice);
 
@@ -589,6 +645,7 @@ namespace PCGExIsolines
 
 		if (FirstRow >= EndRow)
 		{
+			bDomainHoldsNoNode = !Config->bCutAtDomain;
 			return false;
 		}
 
@@ -603,8 +660,8 @@ namespace PCGExIsolines
 			return false;
 		}
 
-		OutLattice.I0 = FirstCell - Halo;
-		OutLattice.J0 = CandidateMin.Y + FirstRow - Halo;
+		const FIntPoint Origin(FirstCell - Halo, CandidateMin.Y + FirstRow - Halo);
+		OutLattice.Values.Origin = Origin;
 
 		bool bEveryCell = Halo == 0;
 		for (int32 Row = FirstRow; bEveryCell && Row < EndRow; Row++)
@@ -618,7 +675,7 @@ namespace PCGExIsolines
 			RowSpans.Init(FIntPoint::ZeroValue, NumV - 1);
 			for (int32 Row = FirstRow; Row < EndRow; Row++)
 			{
-				RowSpans[Row - FirstRow + Halo] = FIntPoint(Spans[Row].X - OutLattice.I0, Spans[Row].Y - OutLattice.I0);
+				RowSpans[Row - FirstRow + Halo] = FIntPoint(Spans[Row].X - Origin.X, Spans[Row].Y - Origin.X);
 			}
 		}
 
@@ -640,8 +697,9 @@ namespace PCGExIsolines
 		TRACE_CPUPROFILER_EVENT_SCOPE(PCGExIsolines::FSurfaceJob::Sample);
 
 		FLattice& Values = InOutLattice.Values;
+		const int32 NumU = Values.NumU;
 		const int32 NumV = Values.NumV;
-		const int32 RowsPerBlock = FMath::Max(1, PCGExIsolineSampling::SampledNodesPerBlock / Values.NumU);
+		const int32 RowsPerBlock = FMath::Max(1, PCGExIsolineSampling::SampledNodesPerBlock / NumU);
 		const int32 NumBlocks = FMath::DivideAndRoundUp(NumV, RowsPerBlock);
 
 		const int32 Halo = GetHalo();
@@ -649,20 +707,81 @@ namespace PCGExIsolines
 		const bool bNeedsMetadata = Config->Model.ReadsMetadata();
 		const FBox LocalBounds(-Config->PointExtents, Config->PointExtents);
 
-		PCGExMT::ParallelOrSequential(NumBlocks, [&](const int32 Block)
+		// Projects lattice node (InI, InRow) from InPull lattice steps off its position. True when the node got its sample.
+		const auto SampleNode = [&](const int32 InI, const int32 InRow, const FVector2D& InPull, PCGExDensitySampling::FChannelReader& InReader, UPCGMetadata* InScratch)
 		{
-			if (InContext->IsWorkCancelled())
+			const FVector2D NodePosition = GetNodePosition(Values.Origin.X + InI, Values.Origin.Y + InRow)
+				+ Frame.AxisU * (Frame.Step.X * InPull.X) + Frame.AxisV * (Frame.Step.Y * InPull.Y);
+
+			FPCGPoint Point;
+			if (!Surface->ProjectPoint(FTransform(PreProjection.Get(NodePosition)), LocalBounds, Config->ProjectionParams, Point, InScratch))
 			{
-				return;
+				return false;
 			}
 
-			PCGExDensitySampling::FChannelReader Reader(Config->Model);
-			UPCGMetadata* Scratch = bNeedsMetadata ? PCGExSurfaceSampling::CreateScratchMetadata(InContext, Surface) : nullptr;
-			if (bNeedsMetadata && !Scratch)
+			const int32 Node = Values.GetNode(InI, InRow);
+			const FVector Location = Point.Transform.GetLocation();
+
+			if (bElevation)
 			{
-				return;
+				Values.Set(Node, Location.Z);
+			}
+			else
+			{
+				// A height that does not fit leaves the node missing: the value is never set.
+				const double Height = Location.Z - ElevationBias;
+				if (!FMath::IsFinite(Height) || FMath::Abs(Height) > TNumericLimits<FValue>::Max())
+				{
+					return false;
+				}
+
+				float Value = 0;
+				InReader.Read(InScratch, Point, &Value);
+				Values.Set(Node, Value);
+				InOutLattice.Heights[Node] = static_cast<FValue>(Height);
 			}
 
+			if (bKeepNodePositions)
+			{
+				InOutLattice.Positions[Node] = Location;
+			}
+
+			return Values.Valid[Node] != 0;
+		};
+
+		// Runs InBody once per unit of work, each with its own channel reader and scratch metadata.
+		const auto ForEachUnit = [&](const int32 InNum, const TFunctionRef<void(int32, PCGExDensitySampling::FChannelReader&, UPCGMetadata*)> InBody)
+		{
+			PCGExMT::ParallelOrSequential(InNum, [&](const int32 Unit)
+			{
+				if (InContext->IsWorkCancelled())
+				{
+					return;
+				}
+
+				PCGExDensitySampling::FChannelReader Reader(Config->Model);
+				UPCGMetadata* Scratch = bNeedsMetadata ? PCGExSurfaceSampling::CreateScratchMetadata(InContext, Surface) : nullptr;
+				if (bNeedsMetadata && !Scratch)
+				{
+					return;
+				}
+
+				InBody(Unit, Reader, Scratch);
+
+				if (Scratch)
+				{
+					{
+						FScopeLock Lock(&MissingLock);
+						Reader.GetMissingAttributes(MissingAttributes);
+					}
+
+					PCGExSurfaceSampling::ReleaseScratchMetadata(InContext, Scratch);
+				}
+			}, 1, EParallelForFlags::Unbalanced);
+		};
+
+		ForEachUnit(NumBlocks, [&](const int32 Block, PCGExDensitySampling::FChannelReader& InReader, UPCGMetadata* InScratch)
+		{
 			const int32 RowEnd = FMath::Min(NumV, (Block + 1) * RowsPerBlock);
 			for (int32 Row = Block * RowsPerBlock; Row < RowEnd; Row++)
 			{
@@ -672,52 +791,63 @@ namespace PCGExIsolines
 
 				for (int32 I = FirstNode; I <= LastNode; I++)
 				{
-					FPCGPoint Point;
-					const FVector2D NodePosition = GetNodePosition(InOutLattice.I0 + I, InOutLattice.J0 + Row);
-					if (!Surface->ProjectPoint(FTransform(PreProjection.Get(NodePosition)), LocalBounds, Config->ProjectionParams, Point, Scratch))
-					{
-						continue;
-					}
-
-					const int32 Node = Values.GetNode(I, Row);
-					const FVector Location = Point.Transform.GetLocation();
-
-					if (bElevation)
-					{
-						Values.Set(Node, Location.Z);
-					}
-					else
-					{
-						// A height that does not fit leaves the node missing: the value is never set.
-						const double Height = Location.Z - ElevationBias;
-						if (!FMath::IsFinite(Height) || FMath::Abs(Height) > TNumericLimits<FValue>::Max())
-						{
-							continue;
-						}
-
-						float Value = 0;
-						Reader.Read(Scratch, Point, &Value);
-						Values.Set(Node, Value);
-						InOutLattice.Heights[Node] = static_cast<FValue>(Height);
-					}
-
-					if (bKeepNodePositions)
-					{
-						InOutLattice.Positions[Node] = Location;
-					}
+					SampleNode(I, Row, FVector2D::ZeroVector, InReader, InScratch);
 				}
 			}
+		});
 
-			if (Scratch)
+		if (InContext->IsWorkCancelled())
+		{
+			return false;
+		}
+
+		// Rim nodes: found first, from the samples as the pass above left them, then projected again. A retry writes its
+		// own node only, so which nodes are retried does not depend on threading.
+		TArray<TArray<int32>> RimNodes;
+		RimNodes.SetNum(NumBlocks);
+
+		PCGExMT::ParallelOrSequential(NumBlocks, [&](const int32 Block)
+		{
+			const int32 RowEnd = FMath::Min(NumV, (Block + 1) * RowsPerBlock);
+			for (int32 Row = Block * RowsPerBlock; Row < RowEnd; Row++)
 			{
-				{
-					FScopeLock Lock(&MissingLock);
-					Reader.GetMissingAttributes(MissingAttributes);
-				}
+				int32 FirstNode = 0;
+				int32 LastNode = -1;
+				PCGExIsolineSampling::GetSampledNodes(Values, Row, Halo, FirstNode, LastNode);
 
-				PCGExSurfaceSampling::ReleaseScratchMetadata(InContext, Scratch);
+				for (int32 I = FirstNode; I <= LastNode; I++)
+				{
+					if (!Values.Valid[Values.GetNode(I, Row)] && PCGExIsolineSampling::HasSampledNeighbor(Values, I, Row))
+					{
+						RimNodes[Block].Add(Values.GetNode(I, Row));
+					}
+				}
 			}
 		}, 1, EParallelForFlags::Unbalanced);
+
+		TArray<int32> RimBlocks;
+		for (int32 Block = 0; Block < NumBlocks; Block++)
+		{
+			if (!RimNodes[Block].IsEmpty())
+			{
+				RimBlocks.Add(Block);
+			}
+		}
+
+		ForEachUnit(RimBlocks.Num(), [&](const int32 Index, PCGExDensitySampling::FChannelReader& InReader, UPCGMetadata* InScratch)
+		{
+			for (const int32 Node : RimNodes[RimBlocks[Index]])
+			{
+				for (const int32* Direction : PCGExIsolineSampling::RimDirections)
+				{
+					const FVector2D Pull(Direction[0] * PCGExIsolineSampling::RimPull, Direction[1] * PCGExIsolineSampling::RimPull);
+					if (SampleNode(Node % NumU, Node / NumU, Pull, InReader, InScratch))
+					{
+						break;
+					}
+				}
+			}
+		});
 
 		return !InContext->IsWorkCancelled();
 	}
@@ -763,9 +893,9 @@ namespace PCGExIsolines
 		return &OutAutoLevels;
 	}
 
-	FVector2D FSurfaceJob::GetVertexGridPosition(const FSurfaceLattice& InLattice, const FVector2D& InVertex) const
+	FVector2D FSurfaceJob::GetVertexGridPosition(const FVector2D& InVertex) const
 	{
-		return Frame.Origin + Frame.AxisU * (Frame.Step.X * (InLattice.I0 + InVertex.X)) + Frame.AxisV * (Frame.Step.Y * (InLattice.J0 + InVertex.Y));
+		return Frame.Origin + Frame.AxisU * (Frame.Step.X * InVertex.X) + Frame.AxisV * (Frame.Step.Y * InVertex.Y);
 	}
 
 	FVector FSurfaceJob::GetVertexPosition(const FSurfaceLattice& InLattice, const FVector2D& InVertex, const double InLevel) const
@@ -788,7 +918,7 @@ namespace PCGExIsolines
 			return Position;
 		}
 
-		const FVector2D GridPosition = GetVertexGridPosition(InLattice, InVertex);
+		const FVector2D GridPosition = GetVertexGridPosition(InVertex);
 		if (bElevation)
 		{
 			return FVector(GridPosition.X, GridPosition.Y, InLevel);
@@ -823,7 +953,7 @@ namespace PCGExIsolines
 		}
 
 		const FLattice& Values = InLattice.Values;
-		const FVector2D GridPosition = GetNodePosition(InLattice.I0 + InNode % Values.NumU, InLattice.J0 + InNode / Values.NumU);
+		const FVector2D GridPosition = GetNodePosition(Values.Origin.X + InNode % Values.NumU, Values.Origin.Y + InNode / Values.NumU);
 		const FValue Height = Config->Source == EPCGExIsolineSource::Elevation ? Values.Values[InNode] : InLattice.Heights[InNode];
 		return FVector(GridPosition.X, GridPosition.Y, Height);
 	}
@@ -866,10 +996,12 @@ namespace PCGExIsolines
 	void FSurfaceJob::GetVertexFrame(const FSurfaceLattice& InLattice, const FVector2D& InVertex, FVector2D& OutGradient, FVector& OutNormal) const
 	{
 		const FLattice& Values = InLattice.Values;
-		const int32 I = FMath::Clamp(FMath::FloorToInt32(InVertex.X), 0, Values.NumU - 1);
-		const int32 J = FMath::Clamp(FMath::FloorToInt32(InVertex.Y), 0, Values.NumV - 1);
-		const double AlongU = FMath::Clamp(InVertex.X - I, 0.0, 1.0);
-		const double AlongV = FMath::Clamp(InVertex.Y - J, 0.0, 1.0);
+		const double LocalU = InVertex.X - Values.Origin.X;
+		const double LocalV = InVertex.Y - Values.Origin.Y;
+		const int32 I = FMath::Clamp(FMath::FloorToInt32(LocalU), 0, Values.NumU - 1);
+		const int32 J = FMath::Clamp(FMath::FloorToInt32(LocalV), 0, Values.NumV - 1);
+		const double AlongU = FMath::Clamp(LocalU - I, 0.0, 1.0);
+		const double AlongV = FMath::Clamp(LocalV - J, 0.0, 1.0);
 
 		// Bilinear over the cell. A vertex on a lattice edge weighs that edge's two nodes only; a cut point, which sits
 		// inside a contoured cell, weighs its four.
@@ -909,7 +1041,7 @@ namespace PCGExIsolines
 			bool bWhole = true;
 			for (const FVector2D& Vertex : InOutContours.GetVertices(InOutContours.Lines[LineIndex]))
 			{
-				const FVector2D Position = GetVertexGridPosition(InLattice, Vertex);
+				const FVector2D Position = GetVertexGridPosition(Vertex);
 				if (Position.X < DomainXY.Min.X || Position.X > DomainXY.Max.X || Position.Y < DomainXY.Min.Y || Position.Y > DomainXY.Max.Y)
 				{
 					bWhole = false;
@@ -928,7 +1060,7 @@ namespace PCGExIsolines
 		const TArray<FVector2D>& Vertices = InOutContours.Vertices;
 		PCGExIsolineSampling::ClipLines(InOutContours, InOutPositions, WholeLines, [&](const int32 InA, const int32 InB, double& OutStart, double& OutEnd)
 		{
-			return PCGExIsolineSampling::ClipSegmentToBox(DomainXY, GetVertexGridPosition(InLattice, Vertices[InA]), GetVertexGridPosition(InLattice, Vertices[InB]), OutStart, OutEnd);
+			return PCGExIsolineSampling::ClipSegmentToBox(DomainXY, GetVertexGridPosition(Vertices[InA]), GetVertexGridPosition(Vertices[InB]), OutStart, OutEnd);
 		});
 	}
 
@@ -1040,6 +1172,8 @@ namespace PCGExIsolines
 		const FSurfaceLattice& InLattice, const FContours& InContours, const FOutputLine& InLine, const int32 InLineIndex, const int32 InOffset,
 		const TArrayView<FVector> InOutPositions, UPCGBasePointData* OutData, const FPointWriters& InWriters) const
 	{
+		using namespace PCGExIsolineSampling;
+
 		const FLine& Line = InContours.Lines[InLine.Line];
 		const int32 Num = Line.NumVertices;
 		const TArrayView<FVector> Points = InOutPositions.Slice(Line.FirstVertex, Num);
@@ -1062,7 +1196,7 @@ namespace PCGExIsolines
 				for (int32 i = 0; i < Num; i++)
 				{
 					FPCGPoint Point;
-					if (Surface->ProjectPoint(FTransform(PreProjection.Get(GetVertexGridPosition(InLattice, Vertices[i]))), LocalBounds, Config->ProjectionParams, Point, OutMetadata))
+					if (Surface->ProjectPoint(FTransform(PreProjection.Get(GetVertexGridPosition(Vertices[i]))), LocalBounds, Config->ProjectionParams, Point, OutMetadata))
 					{
 						Points[i] = Point.Transform.GetLocation();
 						MetadataEntries[InOffset + i] = Point.MetadataEntry;
@@ -1073,65 +1207,105 @@ namespace PCGExIsolines
 			}
 		}
 
+		// The surface frames, once: the rotation and the point values both read them.
+		TArray<FVector2D> Gradients;
+		TArray<FVector> Normals;
+		if (Config->NeedsSurfaceFrame())
+		{
+			Gradients.SetNumUninitialized(Num);
+			Normals.SetNumUninitialized(Num);
+			for (int32 i = 0; i < Num; i++)
+			{
+				GetVertexFrame(InLattice, Vertices[i], Gradients[i], Normals[i]);
+			}
+		}
+
+		// Between the neighbors on each side; an open line's ends have one. Zero when they coincide.
+		const auto GetTangent = [&](const int32 InIndex)
+		{
+			const int32 Previous = InIndex > 0 ? InIndex - 1 : (Line.bClosed ? Num - 1 : InIndex);
+			const int32 Next = InIndex + 1 < Num ? InIndex + 1 : (Line.bClosed ? 0 : InIndex);
+			return (Points[Next] - Points[Previous]).GetSafeNormal();
+		};
+
 		TPCGValueRange<FTransform> Transforms = OutData->GetTransformValueRange(false);
+
+		switch (Config->Orientation)
+		{
+		case EPCGExIsolineOrientation::AlongLine:
+			for (int32 i = 0; i < Num; i++)
+			{
+				const FVector Tangent = GetTangent(i);
+				Transforms[InOffset + i] = FTransform(Tangent.IsZero() ? FQuat::Identity : FRotationMatrix::MakeFromXZ(Tangent, FVector::UpVector).ToQuat(), Points[i]);
+			}
+			break;
+		case EPCGExIsolineOrientation::AlongLineAndNormal:
+			for (int32 i = 0; i < Num; i++)
+			{
+				const FVector Tangent = GetTangent(i);
+				Transforms[InOffset + i] = FTransform(Tangent.IsZero() ? FQuat::Identity : FRotationMatrix::MakeFromZX(Normals[i], Tangent).ToQuat(), Points[i]);
+			}
+			break;
+		default:
+			checkNoEntry();
+			[[fallthrough]];
+		case EPCGExIsolineOrientation::None:
+			for (int32 i = 0; i < Num; i++)
+			{
+				Transforms[InOffset + i] = FTransform(Points[i]);
+			}
+			break;
+		}
+
 		TPCGValueRange<int32> Seeds = OutData->GetSeedValueRange(false);
-
-		const bool bElevation = Config->Source == EPCGExIsolineSource::Elevation;
-		const bool bNeedsFrame = Config->NeedsSurfaceFrame();
-
 		for (int32 i = 0; i < Num; i++)
 		{
-			FVector2D Gradient = FVector2D::ZeroVector;
-			FVector Normal = FVector::UpVector;
-			if (bNeedsFrame)
-			{
-				GetVertexFrame(InLattice, Vertices[i], Gradient, Normal);
-			}
+			Seeds[InOffset + i] = PCGHelpers::ComputeSeedFromPosition(Points[i]);
+		}
 
-			// Between the neighbors on each side; an open line's ends have one.
-			const int32 Previous = i > 0 ? i - 1 : (Line.bClosed ? Num - 1 : i);
-			const int32 Next = i + 1 < Num ? i + 1 : (Line.bClosed ? 0 : i);
-			const FVector Tangent = (Points[Next] - Points[Previous]).GetSafeNormal();
+		FillValue<double>(InWriters.Level, InOffset, Num, InLine.Level);
+		FillValue<int32>(InWriters.LevelIndex, InOffset, Num, InLine.LevelIndex);
+		FillValue<int32>(InWriters.LineIndex, InOffset, Num, InLineIndex);
+		FillValue<bool>(InWriters.Major, InOffset, Num, InLine.bMajor);
+		FillValue<int32>(InWriters.Enclosure, InOffset, Num, InLine.Enclosure);
 
-			FQuat Rotation = FQuat::Identity;
-			if (!Tangent.IsZero())
+		if (InWriters.Steepness)
+		{
+			// Elevation rises in cm per cm, so its steepness is an angle; any other value rises per meter.
+			PCGExData::TBuffer<double>& Writer = *InWriters.Steepness;
+			if (Config->Source == EPCGExIsolineSource::Elevation)
 			{
-				switch (Config->Orientation)
+				for (int32 i = 0; i < Num; i++)
 				{
-				case EPCGExIsolineOrientation::None:
-					break;
-				case EPCGExIsolineOrientation::AlongLine:
-					Rotation = FRotationMatrix::MakeFromXZ(Tangent, FVector::UpVector).ToQuat();
-					break;
-				case EPCGExIsolineOrientation::AlongLineAndNormal:
-					Rotation = FRotationMatrix::MakeFromZX(Normal, Tangent).ToQuat();
-					break;
-				default:
-					checkNoEntry();
-					break;
+					Writer.SetValue(InOffset + i, FMath::RadiansToDegrees(FMath::Atan(Gradients[i].Size())));
 				}
 			}
-
-			const int32 Index = InOffset + i;
-			Transforms[Index] = FTransform(Rotation, Points[i]);
-			Seeds[Index] = PCGHelpers::ComputeSeedFromPosition(Points[i]);
-
-			if (InWriters.Level) { InWriters.Level->SetValue(Index, InLine.Level); }
-			if (InWriters.LevelIndex) { InWriters.LevelIndex->SetValue(Index, InLine.LevelIndex); }
-			if (InWriters.LineIndex) { InWriters.LineIndex->SetValue(Index, InLineIndex); }
-			if (InWriters.Major) { InWriters.Major->SetValue(Index, InLine.bMajor); }
-			if (InWriters.Enclosure) { InWriters.Enclosure->SetValue(Index, InLine.Enclosure); }
-
-			if (!bNeedsFrame)
+			else
 			{
-				continue;
+				for (int32 i = 0; i < Num; i++)
+				{
+					Writer.SetValue(InOffset + i, Gradients[i].Size() * 100.0);
+				}
 			}
+		}
 
-			// Elevation rises in cm per cm, so its steepness is an angle; any other value rises per meter.
-			const double Slope = Gradient.Size();
-			if (InWriters.Steepness) { InWriters.Steepness->SetValue(Index, bElevation ? FMath::RadiansToDegrees(FMath::Atan(Slope)) : Slope * 100.0); }
-			if (InWriters.Uphill) { InWriters.Uphill->SetValue(Index, Slope > PCGExIsolineSampling::FlatGradient ? FVector(Gradient.X / Slope, Gradient.Y / Slope, 0) : FVector::ZeroVector); }
-			if (InWriters.Normal) { InWriters.Normal->SetValue(Index, Normal); }
+		if (InWriters.Uphill)
+		{
+			PCGExData::TBuffer<FVector>& Writer = *InWriters.Uphill;
+			for (int32 i = 0; i < Num; i++)
+			{
+				const double Slope = Gradients[i].Size();
+				Writer.SetValue(InOffset + i, Slope > FlatGradient ? FVector(Gradients[i].X / Slope, Gradients[i].Y / Slope, 0) : FVector::ZeroVector);
+			}
+		}
+
+		if (InWriters.Normal)
+		{
+			PCGExData::TBuffer<FVector>& Writer = *InWriters.Normal;
+			for (int32 i = 0; i < Num; i++)
+			{
+				Writer.SetValue(InOffset + i, Normals[i]);
+			}
 		}
 	}
 

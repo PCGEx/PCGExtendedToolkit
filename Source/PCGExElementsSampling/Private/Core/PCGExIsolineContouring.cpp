@@ -210,9 +210,11 @@ namespace PCGExIsolineContouring
 		const double B = InLattice.Values[Node + (bAlongV ? InLattice.NumU : 1)];
 		const double T = FMath::Clamp((static_cast<double>(InLevel) - A) / (B - A), 0.0, 1.0);
 
+		// The fraction is added to the world index, not the local one: its rounding must not depend on the lattice.
 		const int32 J = Node / InLattice.NumU;
-		const int32 I = Node - J * InLattice.NumU;
-		return bAlongV ? FVector2D(I, J + T) : FVector2D(I + T, J);
+		const double U = InLattice.Origin.X + (Node - J * InLattice.NumU);
+		const double V = InLattice.Origin.Y + J;
+		return bAlongV ? FVector2D(U, V + T) : FVector2D(U + T, V);
 	}
 
 	FORCEINLINE void AddVertex(FLevelLines& Out, const int32 InFirstVertex, const FVector2D& InVertex)
@@ -491,6 +493,7 @@ namespace PCGExIsolines
 		Values.Reset();
 		Valid.Reset();
 		RowSpans.Reset();
+		Origin = FIntPoint::ZeroValue;
 
 		if (InNumU < 2 || InNumV < 2 || static_cast<int64>(InNumU) * InNumV > MaxLatticeNodes || !FMath::IsFinite(InBias))
 		{

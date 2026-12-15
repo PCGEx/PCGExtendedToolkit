@@ -158,6 +158,9 @@ namespace PCGExIsolines
 		/** Sets up the lattice frame and the pre-projection. False leaves the outputs as they are. */
 		bool Prepare(FPCGExContext* InContext, const FBox& InDomain);
 
+		/** Same, on a lattice frame the caller chose instead of the surface's own. */
+		bool Prepare(FPCGExContext* InContext, const FBox& InDomain, const PCGExSurfaceSampling::FLatticeFrame& InFrame);
+
 		bool IsPrepared() const { return bPrepared; }
 
 		/** Box to prime the surface's spatial queries over before Run(). */
@@ -167,6 +170,10 @@ namespace PCGExIsolines
 
 		/** Attributes the source asked for and never found, gathered by Run(). */
 		TSet<FName> MissingAttributes;
+
+		/** Set by Run() when no lattice node lies in the domain, so the job had no cell to contour. Never set when cutting
+		 *  at the domain. */
+		bool bDomainHoldsNoNode = false;
 
 	private:
 		FBox2D DomainXY = FBox2D(EForceInit::ForceInit);
@@ -197,11 +204,12 @@ namespace PCGExIsolines
 		/** Whether this job contours world lattice cell (InI, InJ). */
 		bool TakesCell(int32 InI, int32 InJ) const;
 
-		bool BuildLattice(FPCGExContext* InContext, FSurfaceLattice& OutLattice) const;
+		bool BuildLattice(FPCGExContext* InContext, FSurfaceLattice& OutLattice);
 		bool Sample(FPCGExContext* InContext, FSurfaceLattice& InOutLattice);
 		const FLevelSet* ResolveLevels(FPCGExContext* InContext, const FSurfaceLattice& InLattice, FLevelSet& OutAutoLevels) const;
 
-		FVector2D GetVertexGridPosition(const FSurfaceLattice& InLattice, const FVector2D& InVertex) const;
+		/** Grid-space position of a contour vertex. */
+		FVector2D GetVertexGridPosition(const FVector2D& InVertex) const;
 		FVector GetVertexPosition(const FSurfaceLattice& InLattice, const FVector2D& InVertex, double InLevel) const;
 		void BuildPositions(const FSurfaceLattice& InLattice, const FLevelSet& InLevels, const FContours& InContours, TArray<FVector>& OutPositions) const;
 
