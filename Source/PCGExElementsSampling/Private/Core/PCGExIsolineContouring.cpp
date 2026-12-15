@@ -132,8 +132,16 @@ namespace PCGExIsolineContouring
 		const int32 NumLevels = InTable.Num;
 		const int32 NumU = InLattice.NumU;
 
-		int32 N0 = InRow * NumU;
-		for (const int32 RowEnd = N0 + NumU - 1; N0 < RowEnd; N0++)
+		int32 FirstCell = 0;
+		int32 EndCell = NumU - 1;
+		if (!InLattice.RowSpans.IsEmpty())
+		{
+			FirstCell = FMath::Max(FirstCell, InLattice.RowSpans[InRow].X);
+			EndCell = FMath::Min(EndCell, InLattice.RowSpans[InRow].Y);
+		}
+
+		int32 N0 = InRow * NumU + FirstCell;
+		for (const int32 RowEnd = InRow * NumU + EndCell; N0 < RowEnd; N0++)
 		{
 			const int32 N1 = N0 + 1;
 			const int32 N3 = N0 + NumU;
@@ -482,6 +490,7 @@ namespace PCGExIsolines
 		Bias = InBias;
 		Values.Reset();
 		Valid.Reset();
+		RowSpans.Reset();
 
 		if (InNumU < 2 || InNumV < 2 || static_cast<int64>(InNumU) * InNumV > MaxLatticeNodes || !FMath::IsFinite(InBias))
 		{
@@ -495,6 +504,35 @@ namespace PCGExIsolines
 		return true;
 	}
 
+	void FLattice::GetContouredNodes(const int32 InRow, int32& OutFirst, int32& OutLast) const
+	{
+		if (RowSpans.IsEmpty())
+		{
+			OutFirst = 0;
+			OutLast = NumU - 1;
+			return;
+		}
+
+		// A row of nodes borders the row of cells below it and the one above.
+		OutFirst = MAX_int32;
+		OutLast = -1;
+		for (int32 CellRow = InRow - 1; CellRow <= InRow; CellRow++)
+		{
+			if (!RowSpans.IsValidIndex(CellRow))
+			{
+				continue;
+			}
+
+			const int32 FirstCell = FMath::Max(0, RowSpans[CellRow].X);
+			const int32 EndCell = FMath::Min(NumU - 1, RowSpans[CellRow].Y);
+			if (FirstCell < EndCell)
+			{
+				OutFirst = FMath::Min(OutFirst, FirstCell);
+				OutLast = FMath::Max(OutLast, EndCell);
+			}
+		}
+	}
+
 	bool FLattice::GetValueRange(double& OutMin, double& OutMax, const bool bInParallel) const
 	{
 		using namespace PCGExIsolineContouring;
@@ -506,21 +544,37 @@ namespace PCGExIsolines
 			bool bAny = false;
 		};
 
-		const int32 Num = NumNodes();
+		if (NumU <= 0 || NumV <= 0)
+		{
+			return false;
+		}
+
+		const int32 RowsPerBlock = FMath::Max(1, NodesPerBlock / NumU);
 		TArray<FRange> Blocks;
-		Blocks.SetNum(FMath::DivideAndRoundUp(Num, NodesPerBlock));
+		Blocks.SetNum(FMath::DivideAndRoundUp(NumV, RowsPerBlock));
 
 		ForEach(Blocks.Num(), bInParallel, [&](const int32 Block)
 		{
 			FRange Range;
-			const int32 End = FMath::Min(Num, (Block + 1) * NodesPerBlock);
-			for (int32 Node = Block * NodesPerBlock; Node < End; Node++)
+			const int32 RowEnd = FMath::Min(NumV, (Block + 1) * RowsPerBlock);
+			for (int32 Row = Block * RowsPerBlock; Row < RowEnd; Row++)
 			{
-				if (Valid[Node])
+				int32 FirstNode = 0;
+				int32 LastNode = -1;
+				GetContouredNodes(Row, FirstNode, LastNode);
+				if (FirstNode > LastNode)
 				{
-					Range.Min = FMath::Min(Range.Min, Values[Node]);
-					Range.Max = FMath::Max(Range.Max, Values[Node]);
-					Range.bAny = true;
+					continue;
+				}
+
+				for (int32 Node = GetNode(FirstNode, Row), End = GetNode(LastNode, Row); Node <= End; Node++)
+				{
+					if (Valid[Node])
+					{
+						Range.Min = FMath::Min(Range.Min, Values[Node]);
+						Range.Max = FMath::Max(Range.Max, Values[Node]);
+						Range.bAny = true;
+					}
 				}
 			}
 
@@ -599,6 +653,7 @@ namespace PCGExIsolines
 
 		check(static_cast<int64>(InLattice.NumU) * InLattice.NumV <= MaxLatticeNodes);
 		check(InLattice.Values.Num() == InLattice.NumNodes() && InLattice.Valid.Num() == InLattice.NumNodes());
+		check(InLattice.RowSpans.IsEmpty() || InLattice.RowSpans.Num() == NumCellsV);
 
 		const FLevelTable Table(InLevels, InLattice.Bias);
 

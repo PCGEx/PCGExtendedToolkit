@@ -77,7 +77,11 @@ namespace PCGExIsolines
 		 *  a missing corner emits nothing. */
 		TArray<uint8> Valid;
 
-		/** Every sample starts missing. False below 2 nodes on an axis or above MaxLatticeNodes. */
+		/** Optional, one entry per row of cells: only cells [X, Y) of that row are contoured. Empty contours every cell.
+		 *  Two lattices that share nodes and split their cells this way draw each line piece once. */
+		TArray<FIntPoint> RowSpans;
+
+		/** Every sample starts missing, with no row spans. False below 2 nodes on an axis or above MaxLatticeNodes. */
 		bool Init(int32 InNumU, int32 InNumV, double InBias = 0);
 
 		int32 NumNodes() const { return NumU * NumV; }
@@ -94,7 +98,10 @@ namespace PCGExIsolines
 
 		void SetMissing(const int32 InNode) { Valid[InNode] = 0; }
 
-		/** Range of the existing samples, bias added back. False when there is none. */
+		/** Nodes of row InRow that a contoured cell touches, as an inclusive range. None when OutFirst > OutLast. */
+		void GetContouredNodes(int32 InRow, int32& OutFirst, int32& OutLast) const;
+
+		/** Range of the existing samples a contoured cell touches, bias added back. False when there is none. */
 		bool GetValueRange(double& OutMin, double& OutMax, bool bInParallel = true) const;
 	};
 
