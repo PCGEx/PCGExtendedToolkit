@@ -7,6 +7,7 @@
 #include "Data/PCGExDataCommon.h"
 #include "Details/PCGExInputShorthandsDetails.h"
 #include "Details/PCGExSettingsMacros.h"
+#include "Math/PCGExMath.h"
 #include "Math/PCGExMathAxis.h"
 #include "Metadata/PCGAttributePropertySelector.h"
 #include "PCGExSubdivisionDetails.generated.h"
@@ -61,6 +62,91 @@ namespace PCGExPaths
 		}
 
 		return SubdivCount;
+	}
+}
+
+namespace PCGExSubdivision
+{
+	// Distance under which a subdivision point counts as sitting on the segment end.
+	inline constexpr double EndTolerance = UE_DOUBLE_KINDA_SMALL_NUMBER;
+
+	/** Evenly spaced subdivision points of one straight segment. */
+	struct FLinear
+	{
+		int32 Num = 0;
+		double StepSize = 0;
+		double StartOffset = 0;
+
+		/** Distance from the segment start to subdivision point Index. */
+		FORCEINLINE double GetOffset(const int32 Index) const
+		{
+			return StartOffset + Index * StepSize;
+		}
+	};
+
+	// Clamped BEFORE truncating: attribute-driven amounts can be anything, and an out-of-range double -> int32 cast is undefined.
+	FORCEINLINE int32 TruncateCount(const double InRawCount, const EPCGExTruncateMode InMode)
+	{
+		if (!FMath::IsFinite(InRawCount))
+		{
+			return 0;
+		}
+		return static_cast<int32>(PCGExMath::TruncateDbl(FMath::Clamp(InRawCount, 0.0, static_cast<double>(MAX_int32)), InMode));
+	}
+
+	/**
+	 * Resolves the subdivision points of a segment of length Dist.
+	 * Amount is a point count when bAmountIsCount, else a step distance; bRedistributeEvenly only applies to a distance.
+	 * A fixed distance step can land its last point on or past the segment end: bEndGuard drops those points.
+	 */
+	FORCEINLINE FLinear ResolveLinear(const double Dist, const double Amount, const bool bAmountIsCount, const bool bRedistributeEvenly, const EPCGExTruncateMode TruncateMode, const bool bEndGuard = false)
+	{
+		FLinear Out;
+
+		// Attribute-driven amounts bypass the property clamps: no subdivision for a non-finite amount or a non-positive step.
+		if (!FMath::IsFinite(Amount) || (!bAmountIsCount && Amount <= 0))
+		{
+			return Out;
+		}
+
+		double Count = Amount;
+
+		if (!bAmountIsCount)
+		{
+			Out.Num = TruncateCount(Dist / Amount, TruncateMode);
+
+			if (!bRedistributeEvenly)
+			{
+				Out.StepSize = Amount;
+				Out.StartOffset = Amount;
+
+				if (bEndGuard && Out.Num > 0)
+				{
+					// Point k (1-based) sits at Amount * k: keep those strictly before Limit.
+					const double Limit = Dist - EndTolerance;
+					const double MaxNum = FMath::Max(0.0, FMath::CeilToDouble(Limit / Amount) - 1.0);
+					if (MaxNum < Out.Num)
+					{
+						Out.Num = static_cast<int32>(MaxNum);
+					}
+					// The closed form can be one step off through rounding: settled on the offset the last point is placed at.
+					while (Out.Num > 0 && Out.GetOffset(Out.Num - 1) >= Limit)
+					{
+						--Out.Num;
+					}
+				}
+
+				return Out;
+			}
+
+			Count = Out.Num;
+		}
+
+		Out.Num = TruncateCount(Count, TruncateMode);
+		Out.StepSize = Dist / (static_cast<double>(Out.Num) + 1.0);
+		Out.StartOffset = Out.StepSize;
+
+		return Out;
 	}
 }
 
