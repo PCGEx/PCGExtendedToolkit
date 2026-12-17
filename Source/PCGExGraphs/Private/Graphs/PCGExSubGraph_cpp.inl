@@ -113,8 +113,10 @@ namespace PCGExGraphs
 	void FSubGraph::Add(const FEdge& Edge)
 	{
 		Edges.Emplace(Edge.Index, Edge.H64U());
-		if (Edge.IOIndex >= 0)
+		// Edges mostly arrive in runs from one source: only a change of source reaches the set.
+		if (Edge.IOIndex >= 0 && Edge.IOIndex != LastInIOIndex)
 		{
+			LastInIOIndex = Edge.IOIndex;
 			EdgesInIOIndices.Add(Edge.IOIndex);
 		}
 	}

@@ -1,6 +1,6 @@
 <!-- minified-branch-notice -->
 > [!IMPORTANT]
-> **This is a minified branch, generated from [`5.9`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.9) at [`855b598`](https://github.com/PCGEx/PCGExtendedToolkit/commit/855b598415f0e44b61f5132e22f13adec1e821e1).** Same code, with each module compiled as one file, which cuts build time and the size of the compiled plugin.
+> **This is a minified branch, generated from [`5.9`](https://github.com/PCGEx/PCGExtendedToolkit/tree/5.9) at [`6b28844`](https://github.com/PCGEx/PCGExtendedToolkit/commit/6b2884464ec4204cb8fc7b8347c258b6b32b2d8d).** Same code, with each module compiled as one file, which cuts build time and the size of the compiled plugin.
 >
 > Do not commit here: every generation overwrites this branch. Read, patch and open pull requests against `5.9`. Details: [Minified Source](https://pcgex.gitbook.io/pcgex/getting-started/installation/minified-source).
 

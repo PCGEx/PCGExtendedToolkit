@@ -105,7 +105,7 @@ struct PCGEXELEMENTSTENSORS_API FPCGExTensorHandlerDetails
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_Overridable))
 	double UniformScale = 1;
 
-	/** Uniform scale factor applied to sampling after all other mutations are accounted for. */
+	/** Which sampler reads the tensors, and its settings. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta = (PCG_Overridable))
 	FPCGExTensorSamplerDetails SamplerSettings;
 

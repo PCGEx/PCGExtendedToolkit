@@ -29,7 +29,7 @@ public:
 
 	/** Gravity. Think of it as gravity vector. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, DisplayName="Gravity"))
-	FPCGExInputShorthandSelectorVector GravityValue = FPCGExInputShorthandSelectorVector(FString(TEXT("")), FVector(0, 0, -100), false);
+	FPCGExInputShorthandSelectorVector GravityValue = FPCGExInputShorthandSelectorVector(FString(TEXT("")), FVector(0, 0, -9.8), false);
 
 	/** Friction. Expected to be in the [0..1] range. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = Settings, meta=(PCG_Overridable, DisplayName="Friction"))
